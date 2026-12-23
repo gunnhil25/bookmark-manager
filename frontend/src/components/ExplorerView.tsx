@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
+  Bookmark as BookmarkIcon,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -50,9 +51,21 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // null = Root (top-level folders + uncategorized bookmarks)
   const [currentFolderId, setCurrentFolderId] = useState<number | null>(null);
   const [paneMode, setPaneMode] = useState<'details' | 'icons'>('details');
+  const [showFilesInTree, setShowFilesInTree] = useState<boolean>(
+    () => localStorage.getItem('bm_explorer_show_files') === '1'
+  );
+  const [rootExpanded, setRootExpanded] = useState<boolean>(false);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [selectedBmIds, setSelectedBmIds] = useState<Set<number>>(new Set());
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+
+  const toggleShowFilesInTree = () => {
+    setShowFilesInTree((prev) => {
+      const next = !prev;
+      localStorage.setItem('bm_explorer_show_files', next ? '1' : '0');
+      return next;
+    });
+  };
 
   const folderById = useMemo(() => {
     const map: Record<number, Folder> = {};
@@ -69,6 +82,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     }
     return map;
   }, [folders]);
+
+  const bookmarksByFolder = useMemo(() => {
+    const map: Record<string, Bookmark[]> = {};
+    for (const b of bookmarks) {
+      const k = b.folder_id == null ? 'root' : String(b.folder_id);
+      if (!map[k]) map[k] = [];
+      map[k].push(b);
+    }
+    return map;
+  }, [bookmarks]);
 
   // Breadcrumb chain from root -> currentFolderId
   const breadcrumbs = useMemo(() => {
@@ -160,8 +183,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const renderTree = (parentKey: string, depth = 0): React.ReactNode => {
     const list = childrenByParent[parentKey] || [];
     return list.map((f) => {
-      const hasChildren = (childrenByParent[String(f.id)] || []).length > 0;
-      const isExp = expanded[f.id] ?? depth === 0;
+      const childFolders = childrenByParent[String(f.id)] || [];
+      const childBms = showFilesInTree ? bookmarksByFolder[String(f.id)] || [] : [];
+      const hasExpandable = childFolders.length > 0 || childBms.length > 0;
+      const isExp = expanded[f.id] ?? (depth === 0 && !showFilesInTree);
       const isActive = currentFolderId === f.id;
       const dropKey = `tree-${f.id}`;
       const isOver = dragOverTarget === dropKey;
@@ -191,10 +216,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (hasChildren) setExpanded((p) => ({ ...p, [f.id]: !isExp }));
+                if (hasExpandable) setExpanded((p) => ({ ...p, [f.id]: !isExp }));
               }}
               className={`w-4 h-4 flex items-center justify-center text-slate-500 ${
-                hasChildren ? 'hover:text-slate-200' : 'opacity-0 pointer-events-none'
+                hasExpandable ? 'hover:text-slate-200' : 'opacity-0 pointer-events-none'
               }`}
             >
               {isExp ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
@@ -207,7 +232,25 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             <span className="truncate flex-1">{f.name}</span>
             <span className="text-[10px] text-slate-500">{f.bookmark_count}</span>
           </div>
-          {hasChildren && isExp && renderTree(String(f.id), depth + 1)}
+          {hasExpandable && isExp && (
+            <>
+              {renderTree(String(f.id), depth + 1)}
+              {childBms.map((bm) => (
+                <div
+                  key={`tree-bm-${bm.id}`}
+                  draggable
+                  onDragStart={(e) => handleBookmarkDragStart(e, bm)}
+                  onClick={() => onVisit(bm)}
+                  title={`${bm.title || getDomain(bm.url)}\n${bm.url}`}
+                  style={{ paddingLeft: `${(depth + 1) * 14 + 24}px` }}
+                  className="flex items-center gap-1.5 pr-2 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 cursor-grab active:cursor-grabbing transition"
+                >
+                  <Favicon faviconPath={bm.favicon_path} url={bm.url} title={bm.title} size="xs" />
+                  <span className="truncate flex-1">{bm.title || getDomain(bm.url)}</span>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       );
     });
@@ -338,27 +381,73 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       {/* 2-Pane Split Body */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Navigation Tree Pane */}
-        <div className="w-56 shrink-0 border-r border-slate-800/80 bg-slate-950/40 overflow-y-auto p-2 space-y-0.5 hidden sm:block">
-          <div
-            onClick={() => navigateTo(null)}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOverTarget('tree-root');
-            }}
-            onDragLeave={() => setDragOverTarget((p) => (p === 'tree-root' ? null : p))}
-            onDrop={(e) => handleDropOnTarget(e, null)}
-            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition ${
-              dragOverTarget === 'tree-root'
-                ? 'ring-2 ring-indigo-500 bg-indigo-500/20 text-indigo-200'
-                : currentFolderId === null
-                ? 'bg-indigo-500/20 text-indigo-300 font-semibold'
-                : 'text-slate-300 hover:bg-slate-800/70'
-            }`}
-          >
-            <HardDrive className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-            <span className="truncate flex-1">Root (Uncategorized)</span>
+        <div className="w-60 shrink-0 border-r border-slate-800/80 bg-slate-950/40 flex flex-col hidden sm:flex">
+          <div className="px-2.5 py-1.5 border-b border-slate-800/70 flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Navigation
+            </span>
+            <button
+              type="button"
+              onClick={toggleShowFilesInTree}
+              title={showFilesInTree ? 'Hide bookmarks in tree (folders only)' : 'Show bookmarks inside tree folders'}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border transition ${
+                showFilesInTree
+                  ? 'border-indigo-500/50 bg-indigo-500/20 text-indigo-300'
+                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <BookmarkIcon className="w-2.5 h-2.5" />
+              {showFilesInTree ? 'Files: On' : 'Files: Off'}
+            </button>
           </div>
-          {renderTree('root', 0)}
+          <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+            <div
+              onClick={() => navigateTo(null)}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverTarget('tree-root');
+              }}
+              onDragLeave={() => setDragOverTarget((p) => (p === 'tree-root' ? null : p))}
+              onDrop={(e) => handleDropOnTarget(e, null)}
+              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition ${
+                dragOverTarget === 'tree-root'
+                  ? 'ring-2 ring-indigo-500 bg-indigo-500/20 text-indigo-200'
+                  : currentFolderId === null
+                  ? 'bg-indigo-500/20 text-indigo-300 font-semibold'
+                  : 'text-slate-300 hover:bg-slate-800/70'
+              }`}
+            >
+              {showFilesInTree && (bookmarksByFolder['root']?.length || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRootExpanded((v) => !v);
+                  }}
+                  className="w-4 h-4 flex items-center justify-center text-slate-500 hover:text-slate-200"
+                >
+                  {rootExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                </button>
+              )}
+              <HardDrive className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span className="truncate flex-1">Root (Uncategorized)</span>
+              <span className="text-[10px] text-slate-500">{bookmarksByFolder['root']?.length || 0}</span>
+            </div>
+            {showFilesInTree && rootExpanded && (bookmarksByFolder['root'] || []).map((bm) => (
+              <div
+                key={`tree-root-bm-${bm.id}`}
+                draggable
+                onDragStart={(e) => handleBookmarkDragStart(e, bm)}
+                onClick={() => onVisit(bm)}
+                title={`${bm.title || getDomain(bm.url)}\n${bm.url}`}
+                className="flex items-center gap-1.5 pl-7 pr-2 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 cursor-grab active:cursor-grabbing transition"
+              >
+                <Favicon faviconPath={bm.favicon_path} url={bm.url} title={bm.title} size="xs" />
+                <span className="truncate flex-1">{bm.title || getDomain(bm.url)}</span>
+              </div>
+            ))}
+            {renderTree('root', 0)}
+          </div>
         </div>
 
         {/* Right File & Folder Content Pane */}
