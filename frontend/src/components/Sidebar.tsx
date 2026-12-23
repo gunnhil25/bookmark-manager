@@ -187,9 +187,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="w-64 shrink-0 border-r border-slate-800/80 bg-slate-900/60 flex flex-col h-full overflow-hidden">
       {/* Brand */}
       <div className="px-4 py-4 border-b border-slate-800/80 flex items-center gap-2.5">
-        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/25">
-          <BookmarkIcon className="w-4 h-4 text-white" />
-        </div>
+        <img
+          src="/favicon.svg"
+          alt="Bookmark Manager"
+          className="w-8 h-8 rounded-xl shadow-lg shadow-indigo-500/25 shrink-0"
+        />
         <div className="min-w-0">
           <h1 className="text-sm font-bold tracking-tight text-slate-100 truncate">Bookmark Manager</h1>
           <p className="text-[11px] text-slate-400 truncate">Personal Web Vault</p>

@@ -67,9 +67,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900/80 shadow-2xl p-7 space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center mx-auto shadow-lg shadow-indigo-500/25">
-            <Bookmark className="w-6 h-6 text-white" />
-          </div>
+          <img
+            src="/favicon.svg"
+            alt="Bookmark Manager"
+            className="w-12 h-12 rounded-2xl mx-auto shadow-lg shadow-indigo-500/25"
+          />
           <h1 className="text-xl font-bold tracking-tight">Bookmark Manager</h1>
           <p className="text-xs text-slate-400">
             {!hasUsers
