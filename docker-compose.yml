@@ -11,6 +11,10 @@ services:
       - BOOKMARK_MANAGER_DATA_DIR=/data
       - BOOKMARK_MANAGER_DB_PATH=/data/bookmarks.db
       - BOOKMARK_MANAGER_FAVICON_DIR=/data/favicons
+      # Optional: set a fixed signing secret (otherwise auto-generated in /data/.secret_key)
+      # - BOOKMARK_MANAGER_SECRET_KEY=change-me-to-a-long-random-string
+      # Optional: disable built-in multi-user auth (defaults to true)
+      # - BOOKMARK_MANAGER_AUTH_ENABLED=true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health')"]
       interval: 30s
