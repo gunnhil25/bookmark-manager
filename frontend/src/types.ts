@@ -1,0 +1,110 @@
+export type ViewMode =
+  | 'grid'
+  | 'list'
+  | 'tree'
+  | 'bento'
+  | 'moodboard'
+  | 'kanban'
+  | 'dock';
+
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  bookmark_count: number;
+}
+
+export interface Folder {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  icon: string;
+  color: string;
+  position: number;
+  bookmark_count: number;
+  created_at: string;
+}
+
+export interface Bookmark {
+  id: number;
+  url: string;
+  normalized_url: string;
+  title: string;
+  description: string;
+  notes: string;
+  folder_id: number | null;
+  favicon_path: string | null;
+  favicon_url: string | null;
+  og_image: string | null;
+  visit_count: number;
+  last_visited_at: string | null;
+  is_pinned: boolean;
+  position: number;
+  created_at: string;
+  updated_at: string;
+  tags: Tag[];
+}
+
+export interface SuggestedTag {
+  name: string;
+  color: string;
+  reason: string;
+  existing_id: number | null;
+}
+
+export interface MetadataResponse {
+  url: string;
+  title: string;
+  description: string;
+  og_image: string | null;
+  favicon_path: string | null;
+  favicon_url: string | null;
+  suggested_tags: SuggestedTag[];
+}
+
+export interface Workspace {
+  id: number;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  position: number;
+  created_at: string;
+  bookmarks: Bookmark[];
+}
+
+export interface DuplicateGroup {
+  normalized_url: string;
+  match_type: 'exact' | 'normalized';
+  count: number;
+  bookmarks: Bookmark[];
+  folder_paths: Record<number, string>;
+}
+
+export interface KeyboardShortcuts {
+  search: string;
+  command_palette: string;
+  new_bookmark: string;
+  new_folder: string;
+  workspaces: string;
+  duplicates: string;
+  settings: string;
+  help: string;
+  view_grid: string;
+  view_list: string;
+  view_tree: string;
+  view_bento: string;
+  view_moodboard: string;
+  view_kanban: string;
+  view_dock: string;
+  [key: string]: string;
+}
+
+export interface AppSettings {
+  top_visited_count: number;
+  default_view: ViewMode;
+  show_top_visited: boolean;
+  open_in_new_tab: boolean;
+  theme: 'dark' | 'light';
+  keyboard_shortcuts: KeyboardShortcuts;
+}
