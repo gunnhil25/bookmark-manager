@@ -16,11 +16,17 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api } from './api';
+import { api, getDomain } from './api';
 import { BookmarkModal } from './components/BookmarkModal';
 import { BookmarkViews } from './components/BookmarkViews';
 import { CommandPalette } from './components/CommandPalette';
 import { DuplicatesModal } from './components/DuplicatesModal';
+import {
+  BookmarkFilters,
+  DEFAULT_FILTERS,
+  FilterPopover,
+  countActiveFilters,
+} from './components/FilterPopover';
 import { FolderModal } from './components/FolderModal';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { SettingsPage, SettingsTab } from './components/SettingsPage';
@@ -70,10 +76,13 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('bento');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('created_desc');
-  const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
-  const [showUncategorized, setShowUncategorized] = useState(false);
+  const [filters, setFilters] = useState<BookmarkFilters>(DEFAULT_FILTERS);
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const [visibleLimit, setVisibleLimit] = useState<number>(60);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const selectedFolderId = filters.folderMode === 'folder' ? filters.folderId : null;
+  const showUncategorized = filters.folderMode === 'uncategorized';
 
   // Modals
   const [bmModalOpen, setBmModalOpen] = useState(false);
@@ -112,7 +121,7 @@ export default function App() {
   const loadAll = useCallback(async () => {
     try {
       const [bms, flds, tgs, wss, dups, stgs] = await Promise.all([
-        api.listBookmarks({ sort: sortBy }),
+        api.listBookmarks(),
         api.listFolders(),
         api.listTags(),
         api.listWorkspaces(),
@@ -130,7 +139,7 @@ export default function App() {
       console.error('Failed to load data', err);
       return null;
     }
-  }, [sortBy]);
+  }, []);
 
   // Initial load + handle ?quickadd=1&url=...&title=... from bookmarklet / extension
   useEffect(() => {
@@ -153,10 +162,10 @@ export default function App() {
     }
   }, []);
 
-  // Re-fetch when sort changes
+  // Reset pagination chunk when filters/search/sort change
   useEffect(() => {
-    api.listBookmarks({ sort: sortBy }).then(setBookmarks).catch(() => {});
-  }, [sortBy]);
+    setVisibleLimit(60);
+  }, [filters, selectedTagIds, searchQuery, sortBy, viewMode]);
 
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
     const updated = await api.updateSettings(partial);
@@ -285,6 +294,7 @@ export default function App() {
   const descendantFolderIds = useMemo(() => {
     if (selectedFolderId == null) return null;
     const set = new Set<number>([selectedFolderId]);
+    if (!filters.includeSubfolders) return set;
     let added = true;
     while (added) {
       added = false;
@@ -296,18 +306,41 @@ export default function App() {
       }
     }
     return set;
-  }, [selectedFolderId, folders]);
+  }, [selectedFolderId, folders, filters.includeSubfolders]);
 
   const filteredBookmarks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return bookmarks.filter((bm) => {
+    const nowMs = Date.now();
+    const dateDaysMap: Record<BookmarkFilters['dateRange'], number> = {
+      all: 0,
+      '7d': 7,
+      '30d': 30,
+      '90d': 90,
+      '365d': 365,
+    };
+    const cutoffMs =
+      filters.dateRange === 'all' ? 0 : nowMs - dateDaysMap[filters.dateRange] * 86_400_000;
+
+    const matched = bookmarks.filter((bm) => {
       if (showUncategorized && bm.folder_id !== null) return false;
       if (!showUncategorized && descendantFolderIds && (!bm.folder_id || !descendantFolderIds.has(bm.folder_id))) {
         return false;
       }
+      if (filters.tagMode === 'untagged' && bm.tags.length > 0) return false;
+      if (filters.tagMode === 'tagged' && bm.tags.length === 0) return false;
       if (selectedTagIds.length > 0) {
         const bmTagIds = new Set(bm.tags.map((t) => t.id));
         if (!selectedTagIds.every((id) => bmTagIds.has(id))) return false;
+      }
+      if (filters.domain && getDomain(bm.url) !== filters.domain) return false;
+      if (filters.visitStatus === 'visited' && bm.visit_count <= 0) return false;
+      if (filters.visitStatus === 'unvisited' && bm.visit_count > 0) return false;
+      if (filters.pinnedOnly && !bm.is_pinned) return false;
+      if (filters.hasNotesOnly && !bm.notes.trim()) return false;
+      if (filters.unnamedOnly && bm.title.trim() !== '') return false;
+      if (cutoffMs > 0) {
+        const createdMs = Date.parse(bm.created_at.replace(' ', 'T') + 'Z');
+        if (!Number.isNaN(createdMs) && createdMs < cutoffMs) return false;
       }
       if (q) {
         const inTitle = bm.title.toLowerCase().includes(q);
@@ -319,7 +352,43 @@ export default function App() {
       }
       return true;
     });
-  }, [bookmarks, showUncategorized, descendantFolderIds, selectedTagIds, searchQuery]);
+
+    // Client-side sort for instant response across all parameters
+    const sorted = [...matched];
+    sorted.sort((a, b) => {
+      switch (sortBy) {
+        case 'created_asc':
+          return a.created_at.localeCompare(b.created_at) || a.id - b.id;
+        case 'visits_desc':
+          return b.visit_count - a.visit_count || b.id - a.id;
+        case 'visits_asc':
+          return a.visit_count - b.visit_count || b.id - a.id;
+        case 'last_visited_desc':
+          return (b.last_visited_at || '').localeCompare(a.last_visited_at || '') || b.visit_count - a.visit_count;
+        case 'updated_desc':
+          return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+        case 'title_asc':
+          return (a.title || getDomain(a.url)).localeCompare(b.title || getDomain(b.url), undefined, { sensitivity: 'base' });
+        case 'title_desc':
+          return (b.title || getDomain(b.url)).localeCompare(a.title || getDomain(a.url), undefined, { sensitivity: 'base' });
+        case 'domain_asc':
+          return getDomain(a.url).localeCompare(getDomain(b.url)) || (a.title || '').localeCompare(b.title || '');
+        case 'pinned_desc':
+          return Number(b.is_pinned) - Number(a.is_pinned) || b.visit_count - a.visit_count || b.id - a.id;
+        case 'created_desc':
+        default:
+          return Number(b.is_pinned) - Number(a.is_pinned) || b.created_at.localeCompare(a.created_at) || b.id - a.id;
+      }
+    });
+    return sorted;
+  }, [bookmarks, showUncategorized, descendantFolderIds, selectedTagIds, searchQuery, filters, sortBy]);
+
+  const shouldPaginate = viewMode !== 'tree' && viewMode !== 'kanban';
+  const displayedBookmarks = useMemo(
+    () => (shouldPaginate ? filteredBookmarks.slice(0, visibleLimit) : filteredBookmarks),
+    [filteredBookmarks, shouldPaginate, visibleLimit]
+  );
+  const activeFilterCount = countActiveFilters(filters, selectedTagIds);
 
   const uncategorizedCount = useMemo(
     () => bookmarks.filter((b) => b.folder_id === null).length,
@@ -373,7 +442,9 @@ export default function App() {
       return;
     }
     await api.deleteFolder(folder.id);
-    if (selectedFolderId === folder.id) setSelectedFolderId(null);
+    if (selectedFolderId === folder.id) {
+      setFilters((f) => ({ ...f, folderMode: 'all', folderId: null }));
+    }
     await loadAll();
     showToast('Folder deleted');
   };
@@ -422,18 +493,15 @@ export default function App() {
           isSettingsPage={activePage === 'settings'}
           selectedTagIds={selectedTagIds}
           onSelectAll={() => {
-            setSelectedFolderId(null);
-            setShowUncategorized(false);
+            setFilters((f) => ({ ...f, folderMode: 'all', folderId: null }));
             setActivePage('dashboard');
           }}
           onSelectUncategorized={() => {
-            setSelectedFolderId(null);
-            setShowUncategorized(true);
+            setFilters((f) => ({ ...f, folderMode: 'uncategorized', folderId: null }));
             setActivePage('dashboard');
           }}
           onSelectFolder={(id) => {
-            setSelectedFolderId(id);
-            setShowUncategorized(false);
+            setFilters((f) => ({ ...f, folderMode: 'folder', folderId: id }));
             setActivePage('dashboard');
           }}
           onToggleTag={(id) => {
@@ -483,20 +551,17 @@ export default function App() {
               isSettingsPage={activePage === 'settings'}
               selectedTagIds={selectedTagIds}
               onSelectAll={() => {
-                setSelectedFolderId(null);
-                setShowUncategorized(false);
+                setFilters((f) => ({ ...f, folderMode: 'all', folderId: null }));
                 setActivePage('dashboard');
                 setMobileMenuOpen(false);
               }}
               onSelectUncategorized={() => {
-                setSelectedFolderId(null);
-                setShowUncategorized(true);
+                setFilters((f) => ({ ...f, folderMode: 'uncategorized', folderId: null }));
                 setActivePage('dashboard');
                 setMobileMenuOpen(false);
               }}
               onSelectFolder={(id) => {
-                setSelectedFolderId(id);
-                setShowUncategorized(false);
+                setFilters((f) => ({ ...f, folderMode: 'folder', folderId: id }));
                 setActivePage('dashboard');
                 setMobileMenuOpen(false);
               }}
@@ -649,7 +714,7 @@ export default function App() {
               )}
 
               {/* Top X Visited */}
-              {settings.show_top_visited && !searchQuery && selectedFolderId === null && !showUncategorized && selectedTagIds.length === 0 && (
+              {settings.show_top_visited && !searchQuery && activeFilterCount === 0 && (
                 <TopVisited
                   bookmarks={bookmarks}
                   count={settings.top_visited_count}
@@ -658,7 +723,7 @@ export default function App() {
                 />
               )}
 
-              {/* Section Header + View Switcher + Sort */}
+              {/* Section Header + View Switcher + Filter + Sort */}
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-100">
@@ -668,7 +733,8 @@ export default function App() {
                       ? activeFolder.name
                       : 'All Bookmarks'}
                     <span className="ml-2 text-xs font-normal text-slate-500">
-                      ({filteredBookmarks.length})
+                      ({filteredBookmarks.length}
+                      {filteredBookmarks.length !== bookmarks.length ? ` of ${bookmarks.length}` : ''})
                     </span>
                   </h2>
                 </div>
@@ -698,24 +764,138 @@ export default function App() {
                     })}
                   </div>
 
-                  {/* Sort */}
+                  {/* Filter Dropdown Picker */}
+                  <FilterPopover
+                    filters={filters}
+                    selectedTagIds={selectedTagIds}
+                    folders={folders}
+                    tags={tags}
+                    bookmarks={bookmarks}
+                    onChangeFilters={setFilters}
+                    onToggleTag={(tid) =>
+                      setSelectedTagIds((prev) =>
+                        prev.includes(tid) ? prev.filter((x) => x !== tid) : [...prev, tid]
+                      )
+                    }
+                    onClearAll={() => {
+                      setFilters(DEFAULT_FILTERS);
+                      setSelectedTagIds([]);
+                    }}
+                  />
+
+                  {/* Sort Dropdown Picker */}
                   <select
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
-                    className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300 focus:outline-none"
+                    title="Sort bookmarks"
+                    className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300 focus:border-indigo-500 focus:outline-none"
                   >
-                    <option value="created_desc">Newest First</option>
+                    <option value="created_desc">Newest Added</option>
+                    <option value="created_asc">Oldest Added</option>
                     <option value="visits_desc">Most Visited</option>
-                    <option value="title_asc">Alphabetical (A-Z)</option>
-                    <option value="created_asc">Oldest First</option>
+                    <option value="visits_asc">Least Visited</option>
+                    <option value="last_visited_desc">Recently Visited</option>
+                    <option value="updated_desc">Recently Updated</option>
+                    <option value="title_asc">Title (A → Z)</option>
+                    <option value="title_desc">Title (Z → A)</option>
+                    <option value="domain_asc">Website / Domain (A → Z)</option>
+                    <option value="pinned_desc">Pinned First</option>
                   </select>
                 </div>
               </div>
 
+              {/* Active Filter Summary Chips */}
+              {activeFilterCount > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 mb-4">
+                  {filters.folderMode === 'uncategorized' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Folder: Uncategorized
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, folderMode: 'all', folderId: null }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.folderMode === 'folder' && activeFolder && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Folder: {activeFolder.name}
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, folderMode: 'all', folderId: null }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.domain && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Domain: {filters.domain}
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, domain: '' }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.visitStatus !== 'all' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      {filters.visitStatus === 'visited' ? 'Visited' : 'Never Visited'}
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, visitStatus: 'all' }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.dateRange !== 'all' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Added: Last {filters.dateRange}
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, dateRange: 'all' }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.tagMode !== 'all' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      {filters.tagMode === 'untagged' ? 'Untagged Only' : 'Has Tags'}
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, tagMode: 'all' }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.pinnedOnly && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Pinned
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, pinnedOnly: false }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.hasNotesOnly && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Has Notes
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, hasNotesOnly: false }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  {filters.unnamedOnly && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-200">
+                      Unnamed Only
+                      <button type="button" onClick={() => setFilters((f) => ({ ...f, unnamedOnly: false }))}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilters(DEFAULT_FILTERS);
+                      setSelectedTagIds([]);
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-indigo-300 px-1.5"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              )}
+
               {/* Active Views */}
               <BookmarkViews
                 viewMode={viewMode}
-                bookmarks={filteredBookmarks}
+                bookmarks={displayedBookmarks}
                 folders={folders}
                 onVisit={handleVisit}
                 onEdit={(bm) => {
@@ -732,6 +912,30 @@ export default function App() {
                 }
                 onMoveBookmark={handleMoveBookmark}
               />
+
+              {/* Pagination / Load More Bar for Large Libraries */}
+              {shouldPaginate && filteredBookmarks.length > visibleLimit && (
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3 py-3 rounded-2xl border border-slate-800/80 bg-slate-900/50 text-xs text-slate-400">
+                  <span>
+                    Showing <strong className="text-slate-200">{displayedBookmarks.length}</strong> of{' '}
+                    <strong className="text-slate-200">{filteredBookmarks.length}</strong> bookmarks
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit((n) => n + 60)}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                  >
+                    Load 60 More
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit(filteredBookmarks.length)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
+                  >
+                    Show All ({filteredBookmarks.length})
+                  </button>
+                </div>
+              )}
             </>
           )}
         </main>
