@@ -1,4 +1,5 @@
 import html
+from html.parser import HTMLParser
 import io
 import json
 import sqlite3
@@ -6,8 +7,6 @@ import time
 import zipfile
 from datetime import datetime, timezone
 from typing import Any, Optional
-
-from bs4 import BeautifulSoup, Tag
 
 from app.database import get_all_settings
 from app.services.metadata import ensure_url_scheme, normalize_url, save_data_uri_favicon
@@ -41,7 +40,6 @@ def import_netscape_html(
     root_folder_name: Optional[str] = None,
 ) -> dict[str, int]:
     """Parse Chrome/Edge/Firefox Netscape Bookmark HTML export preserving full folder hierarchy."""
-    soup = BeautifulSoup(html_content, "html.parser")
     stats = {"imported": 0, "skipped_duplicates": 0, "folders_created": 0}
 
     existing_urls: set[str] = set()
@@ -57,109 +55,100 @@ def import_netscape_html(
         int(r["id"]) for r in conn.execute("SELECT id FROM folders").fetchall()
     }
 
-    def walk_dl(dl_tag: Tag, current_folder_id: Optional[int]) -> None:
-        # In Netscape HTML, browsers often emit unclosed <DT> tags, so BeautifulSoup may nest <DL> inside <DT> or place it as a sibling.
-        children = list(dl_tag.children)
-        i = 0
-        while i < len(children):
-            node = children[i]
-            if not isinstance(node, Tag):
-                i += 1
-                continue
+    class NetscapeParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.folder_stack: list[Optional[int]] = [initial_folder_id]
+            self.pending_folder: Optional[str] = None
+            self.in_h3 = False
+            self.in_a = False
+            self.buf: list[str] = []
+            self.cur_a_attrs: dict[str, str] = {}
 
-            name = node.name.lower()
-            if name == "dt":
-                # Check direct H3 (folder) or A (bookmark)
-                h3 = node.find("h3", recursive=False)
-                a_tag = node.find("a", recursive=False)
-                nested_dl = node.find("dl", recursive=False)
-
-                if h3 is not None:
-                    folder_title = h3.get_text(strip=True)
-                    # Skip generic root toolbar wrappers if they have no parent? Keep them so Chrome/Firefox structure stays intact
-                    fid = _get_or_create_folder(conn, folder_title, current_folder_id)
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+            t = tag.lower()
+            attr_map = {k.lower(): (v or "") for k, v in attrs}
+            if t == "h3":
+                self.in_h3 = True
+                self.buf = []
+            elif t == "dl":
+                if self.pending_folder is not None:
+                    parent_id = self.folder_stack[-1]
+                    fid = _get_or_create_folder(conn, self.pending_folder, parent_id)
                     if fid not in known_folder_ids:
                         known_folder_ids.add(fid)
                         stats["folders_created"] += 1
-                    if nested_dl is not None:
-                        walk_dl(nested_dl, fid)
+                    self.folder_stack.append(fid)
+                    self.pending_folder = None
+                else:
+                    self.folder_stack.append(self.folder_stack[-1])
+            elif t == "a":
+                self.in_a = True
+                self.buf = []
+                self.cur_a_attrs = attr_map
+
+        def handle_endtag(self, tag: str) -> None:
+            t = tag.lower()
+            if t == "h3" and self.in_h3:
+                self.pending_folder = "".join(self.buf).strip()
+                self.in_h3 = False
+                self.buf = []
+            elif t == "dl":
+                if len(self.folder_stack) > 1:
+                    self.folder_stack.pop()
+                self.pending_folder = None
+            elif t == "a" and self.in_a:
+                title = "".join(self.buf).strip()
+                href = self.cur_a_attrs.get("href", "").strip()
+                icon_attr = self.cur_a_attrs.get("icon", "")
+                add_date = self.cur_a_attrs.get("add_date", "")
+                self.in_a = False
+                self.buf = []
+                self.cur_a_attrs = {}
+
+                if href and href.lower().startswith(("http://", "https://")):
+                    url = ensure_url_scheme(href)
+                    norm = normalize_url(url)
+                    if skip_duplicates and norm in existing_urls:
+                        stats["skipped_duplicates"] += 1
                     else:
-                        # Check if next sibling Tag is a <dl>
-                        j = i + 1
-                        while j < len(children) and not isinstance(children[j], Tag):
-                            j += 1
-                        if j < len(children) and isinstance(children[j], Tag) and children[j].name.lower() == "dl":
-                            walk_dl(children[j], fid)
-                            i = j
-                elif a_tag is not None:
-                    href = (a_tag.get("href") or "").strip()
-                    if href and href.lower().startswith(("http://", "https://")):
-                        url = ensure_url_scheme(href)
-                        norm = normalize_url(url)
-                        if skip_duplicates and norm in existing_urls:
-                            stats["skipped_duplicates"] += 1
+                        current_folder_id = self.folder_stack[-1]
+                        favicon_path = save_data_uri_favicon(icon_attr, norm) if icon_attr else None
+                        created_at = None
+                        if add_date and add_date.isdigit():
+                            try:
+                                ts = int(add_date)
+                                if ts > 10_000_000_000:
+                                    ts = ts // 1000
+                                created_at = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                            except Exception:
+                                created_at = None
+                        if created_at:
+                            conn.execute(
+                                """
+                                INSERT INTO bookmarks (url, normalized_url, title, folder_id, favicon_path, created_at, updated_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (url, norm, title, current_folder_id, favicon_path, created_at, created_at),
+                            )
                         else:
-                            title = a_tag.get_text(strip=True)
-                            icon_attr = a_tag.get("icon") or ""
-                            favicon_path = save_data_uri_favicon(icon_attr, norm) if icon_attr else None
-                            add_date = a_tag.get("add_date")
-                            created_at = None
-                            if add_date and str(add_date).isdigit():
-                                try:
-                                    ts = int(add_date)
-                                    if ts > 10_000_000_000:
-                                        ts = ts // 1000
-                                    created_at = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-                                except Exception:
-                                    created_at = None
-                            if created_at:
-                                conn.execute(
-                                    """
-                                    INSERT INTO bookmarks (url, normalized_url, title, folder_id, favicon_path, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                                    """,
-                                    (url, norm, title, current_folder_id, favicon_path, created_at, created_at),
-                                )
-                            else:
-                                conn.execute(
-                                    """
-                                    INSERT INTO bookmarks (url, normalized_url, title, folder_id, favicon_path)
-                                    VALUES (?, ?, ?, ?, ?)
-                                    """,
-                                    (url, norm, title, current_folder_id, favicon_path),
-                                )
-                            existing_urls.add(norm)
-                            stats["imported"] += 1
-                    # Handle nested <DL> if HTML parser placed it inside <DT>
-                    if nested_dl is not None:
-                        walk_dl(nested_dl, current_folder_id)
-                elif nested_dl is not None:
-                    walk_dl(nested_dl, current_folder_id)
-            elif name == "dl":
-                walk_dl(node, current_folder_id)
-            i += 1
+                            conn.execute(
+                                """
+                                INSERT INTO bookmarks (url, normalized_url, title, folder_id, favicon_path)
+                                VALUES (?, ?, ?, ?, ?)
+                                """,
+                                (url, norm, title, current_folder_id, favicon_path),
+                            )
+                        existing_urls.add(norm)
+                        stats["imported"] += 1
 
-    top_dl = soup.find("dl")
-    if top_dl:
-        walk_dl(top_dl, initial_folder_id)
-    else:
-        # Fallback: parse all <a> tags flat
-        for a_tag in soup.find_all("a", href=True):
-            href = a_tag["href"].strip()
-            if not href.lower().startswith(("http://", "https://")):
-                continue
-            url = ensure_url_scheme(href)
-            norm = normalize_url(url)
-            if skip_duplicates and norm in existing_urls:
-                stats["skipped_duplicates"] += 1
-                continue
-            conn.execute(
-                "INSERT INTO bookmarks (url, normalized_url, title, folder_id) VALUES (?, ?, ?, ?)",
-                (url, norm, a_tag.get_text(strip=True), initial_folder_id),
-            )
-            existing_urls.add(norm)
-            stats["imported"] += 1
+        def handle_data(self, data: str) -> None:
+            if self.in_h3 or self.in_a:
+                self.buf.append(data)
 
+    parser = NetscapeParser()
+    parser.feed(html_content)
+    parser.close()
     return stats
 
 
