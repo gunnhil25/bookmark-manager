@@ -1,5 +1,5 @@
-import React from 'react';
-import { BookmarkPlus, ClipboardPaste, Download, X, Zap } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { BookmarkPlus, Check, ClipboardPaste, Copy, Download, X, Zap } from 'lucide-react';
 
 interface QuickCaptureModalProps {
   open: boolean;
@@ -12,10 +12,31 @@ export const QuickCaptureModal: React.FC<QuickCaptureModalProps> = ({
   onClose,
   onToast,
 }) => {
+  const bookmarkletRef = useRef<HTMLAnchorElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const bookmarkletCode = `javascript:(function(){var u=encodeURIComponent(location.href),t=encodeURIComponent(document.title);window.open('${origin}/?quickadd=1&url='+u+'&title='+t,'bm_quickadd','width=620,height=720');})();`;
+
+  // Set javascript: href via DOM ref so React's JSX sanitizer does not rewrite it to about:blank#blocked
+  useEffect(() => {
+    if (open && bookmarkletRef.current) {
+      bookmarkletRef.current.setAttribute('href', bookmarkletCode);
+    }
+  }, [open, bookmarkletCode]);
+
   if (!open) return null;
 
-  const origin = window.location.origin;
-  const bookmarkletHref = `javascript:(function(){var u=encodeURIComponent(location.href),t=encodeURIComponent(document.title);window.open('${origin}/?quickadd=1&url='+u+'&title='+t,'bm_quickadd','width=620,height=720');})();`;
+  const handleCopyBookmarklet = async () => {
+    try {
+      await navigator.clipboard.writeText(bookmarkletCode);
+      setCopied(true);
+      onToast('Bookmarklet code copied! Paste it into a new bookmark URL.');
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      onToast('Could not copy automatically — please drag the button to your bookmarks bar.');
+    }
+  };
 
   return (
     <div
@@ -50,18 +71,31 @@ export const QuickCaptureModal: React.FC<QuickCaptureModalProps> = ({
               Drag the button below directly onto your Chrome, Edge, or Firefox bookmarks bar. Clicking it on any
               website opens the pre-filled Quick-Add popup with auto-suggested tags — no copy-pasting needed.
             </p>
-            <div className="pt-1">
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               <a
-                href={bookmarkletHref}
+                ref={bookmarkletRef}
+                draggable
                 onClick={(e) => {
                   e.preventDefault();
-                  onToast('Drag this button onto your browser bookmarks bar!');
+                  onToast('Drag this button onto your browser bookmarks bar (do not click it here)!');
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 cursor-grab active:cursor-grabbing"
               >
                 <BookmarkPlus className="w-3.5 h-3.5" /> Save to Bookmark Manager
               </a>
+              <button
+                type="button"
+                onClick={handleCopyBookmarklet}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 transition"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? 'Copied!' : 'Copy Code'}
+              </button>
             </div>
+            <p className="text-[11px] text-slate-400">
+              Manual fallback: Right-click your bookmarks bar → <strong>Add page</strong> → paste the copied code into
+              the <strong>URL</strong> field.
+            </p>
           </div>
 
           {/* Option 2: Browser Extension */}
