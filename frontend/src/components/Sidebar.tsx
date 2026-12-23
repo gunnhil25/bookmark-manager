@@ -27,6 +27,7 @@ interface SidebarProps {
   duplicateCount: number;
   selectedFolderId: number | null;
   showUncategorized: boolean;
+  isSettingsPage?: boolean;
   selectedTagIds: number[];
   onSelectAll: () => void;
   onSelectUncategorized: () => void;
@@ -52,6 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   duplicateCount,
   selectedFolderId,
   showUncategorized,
+  isSettingsPage = false,
   selectedTagIds,
   onSelectAll,
   onSelectUncategorized,
@@ -89,7 +91,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return list.map((folder) => {
       const hasChildren = (childrenByParent[String(folder.id)] || []).length > 0;
       const isExpanded = expanded[folder.id] ?? depth === 0;
-      const isSelected = selectedFolderId === folder.id && !showUncategorized;
+      const isSelected = !isSettingsPage && selectedFolderId === folder.id && !showUncategorized;
 
       return (
         <div key={folder.id}>
@@ -181,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onSelectAll}
             className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
-              selectedFolderId === null && !showUncategorized
+              !isSettingsPage && selectedFolderId === null && !showUncategorized
                 ? 'bg-indigo-500/20 text-indigo-300 font-medium'
                 : 'text-slate-300 hover:bg-slate-800/70'
             }`}
@@ -197,7 +199,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onSelectUncategorized}
             className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
-              showUncategorized
+              !isSettingsPage && showUncategorized
                 ? 'bg-indigo-500/20 text-indigo-300 font-medium'
                 : 'text-slate-300 hover:bg-slate-800/70'
             }`}
@@ -368,9 +370,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800/80 transition-colors"
+          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+            isSettingsPage
+              ? 'bg-indigo-500/20 text-indigo-300 font-medium'
+              : 'text-slate-300 hover:bg-slate-800/80'
+          }`}
         >
-          <Settings className="w-4 h-4 text-slate-400" />
+          <Settings className={`w-4 h-4 ${isSettingsPage ? 'text-indigo-400' : 'text-slate-400'}`} />
           Settings, Import & Export
         </button>
       </div>

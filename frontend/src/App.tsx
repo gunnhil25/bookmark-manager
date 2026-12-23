@@ -22,7 +22,8 @@ import { BookmarkViews } from './components/BookmarkViews';
 import { CommandPalette } from './components/CommandPalette';
 import { DuplicatesModal } from './components/DuplicatesModal';
 import { FolderModal } from './components/FolderModal';
-import { SettingsModal } from './components/SettingsModal';
+import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { SettingsPage, SettingsTab } from './components/SettingsPage';
 import { ShortcutsHelpModal } from './components/ShortcutsHelpModal';
 import { Sidebar } from './components/Sidebar';
 import { TagModal } from './components/TagModal';
@@ -89,10 +90,9 @@ export default function App() {
 
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<
-    'general' | 'capture' | 'import' | 'shortcuts' | 'tags'
-  >('general');
+  const [quickCaptureModalOpen, setQuickCaptureModalOpen] = useState(false);
+  const [activePage, setActivePage] = useState<'dashboard' | 'settings'>('dashboard');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
 
@@ -166,7 +166,7 @@ export default function App() {
   // Global paste handler: paste any URL anywhere on the page to open Quick-Add
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (isTypingInInput(e.target) || bmModalOpen || settingsModalOpen) return;
+      if (isTypingInInput(e.target) || bmModalOpen || quickCaptureModalOpen || activePage === 'settings') return;
       const text = e.clipboardData?.getData('text/plain')?.trim() || '';
       if (/^https?:\/\/\S+$/i.test(text)) {
         e.preventDefault();
@@ -178,7 +178,7 @@ export default function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [bmModalOpen, settingsModalOpen]);
+  }, [bmModalOpen, quickCaptureModalOpen, activePage]);
 
   // Global customizable keyboard shortcuts
   useEffect(() => {
@@ -190,7 +190,7 @@ export default function App() {
         setTagModalOpen(false);
         setWorkspaceModalOpen(false);
         setDuplicatesModalOpen(false);
-        setSettingsModalOpen(false);
+        setQuickCaptureModalOpen(false);
         setCommandPaletteOpen(false);
         setHelpModalOpen(false);
         return;
@@ -209,7 +209,7 @@ export default function App() {
         tagModalOpen ||
         workspaceModalOpen ||
         duplicatesModalOpen ||
-        settingsModalOpen ||
+        quickCaptureModalOpen ||
         commandPaletteOpen
       ) {
         return;
@@ -217,7 +217,8 @@ export default function App() {
 
       if (matchesShortcut(e, sc.search)) {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setActivePage('dashboard');
+        setTimeout(() => searchInputRef.current?.focus(), 0);
       } else if (matchesShortcut(e, sc.new_bookmark)) {
         e.preventDefault();
         setEditingBm(null);
@@ -238,17 +239,32 @@ export default function App() {
       } else if (matchesShortcut(e, sc.settings)) {
         e.preventDefault();
         setSettingsInitialTab('general');
-        setSettingsModalOpen(true);
+        setActivePage((p) => (p === 'settings' ? 'dashboard' : 'settings'));
       } else if (matchesShortcut(e, sc.help)) {
         e.preventDefault();
         setHelpModalOpen((v) => !v);
-      } else if (matchesShortcut(e, sc.view_grid)) setViewMode('grid');
-      else if (matchesShortcut(e, sc.view_list)) setViewMode('list');
-      else if (matchesShortcut(e, sc.view_tree)) setViewMode('tree');
-      else if (matchesShortcut(e, sc.view_bento)) setViewMode('bento');
-      else if (matchesShortcut(e, sc.view_moodboard)) setViewMode('moodboard');
-      else if (matchesShortcut(e, sc.view_kanban)) setViewMode('kanban');
-      else if (matchesShortcut(e, sc.view_dock)) setViewMode('dock');
+      } else if (matchesShortcut(e, sc.view_grid)) {
+        setActivePage('dashboard');
+        setViewMode('grid');
+      } else if (matchesShortcut(e, sc.view_list)) {
+        setActivePage('dashboard');
+        setViewMode('list');
+      } else if (matchesShortcut(e, sc.view_tree)) {
+        setActivePage('dashboard');
+        setViewMode('tree');
+      } else if (matchesShortcut(e, sc.view_bento)) {
+        setActivePage('dashboard');
+        setViewMode('bento');
+      } else if (matchesShortcut(e, sc.view_moodboard)) {
+        setActivePage('dashboard');
+        setViewMode('moodboard');
+      } else if (matchesShortcut(e, sc.view_kanban)) {
+        setActivePage('dashboard');
+        setViewMode('kanban');
+      } else if (matchesShortcut(e, sc.view_dock)) {
+        setActivePage('dashboard');
+        setViewMode('dock');
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -261,7 +277,7 @@ export default function App() {
     tagModalOpen,
     workspaceModalOpen,
     duplicatesModalOpen,
-    settingsModalOpen,
+    quickCaptureModalOpen,
     commandPaletteOpen,
   ]);
 
@@ -403,24 +419,29 @@ export default function App() {
           duplicateCount={duplicates.length}
           selectedFolderId={selectedFolderId}
           showUncategorized={showUncategorized}
+          isSettingsPage={activePage === 'settings'}
           selectedTagIds={selectedTagIds}
           onSelectAll={() => {
             setSelectedFolderId(null);
             setShowUncategorized(false);
+            setActivePage('dashboard');
           }}
           onSelectUncategorized={() => {
             setSelectedFolderId(null);
             setShowUncategorized(true);
+            setActivePage('dashboard');
           }}
           onSelectFolder={(id) => {
             setSelectedFolderId(id);
             setShowUncategorized(false);
+            setActivePage('dashboard');
           }}
-          onToggleTag={(id) =>
+          onToggleTag={(id) => {
+            setActivePage('dashboard');
             setSelectedTagIds((prev) =>
               prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-            )
-          }
+            );
+          }}
           onClearTags={() => setSelectedTagIds([])}
           onNewFolder={(parentId = null) => {
             setEditingFolder(null);
@@ -441,7 +462,7 @@ export default function App() {
           onOpenDuplicates={() => setDuplicatesModalOpen(true)}
           onOpenSettings={() => {
             setSettingsInitialTab('general');
-            setSettingsModalOpen(true);
+            setActivePage('settings');
           }}
         />
       </div>
@@ -459,27 +480,32 @@ export default function App() {
               duplicateCount={duplicates.length}
               selectedFolderId={selectedFolderId}
               showUncategorized={showUncategorized}
+              isSettingsPage={activePage === 'settings'}
               selectedTagIds={selectedTagIds}
               onSelectAll={() => {
                 setSelectedFolderId(null);
                 setShowUncategorized(false);
+                setActivePage('dashboard');
                 setMobileMenuOpen(false);
               }}
               onSelectUncategorized={() => {
                 setSelectedFolderId(null);
                 setShowUncategorized(true);
+                setActivePage('dashboard');
                 setMobileMenuOpen(false);
               }}
               onSelectFolder={(id) => {
                 setSelectedFolderId(id);
                 setShowUncategorized(false);
+                setActivePage('dashboard');
                 setMobileMenuOpen(false);
               }}
-              onToggleTag={(id) =>
+              onToggleTag={(id) => {
+                setActivePage('dashboard');
                 setSelectedTagIds((prev) =>
                   prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                )
-              }
+                );
+              }}
               onClearTags={() => setSelectedTagIds([])}
               onNewFolder={(parentId = null) => {
                 setEditingFolder(null);
@@ -506,7 +532,7 @@ export default function App() {
               }}
               onOpenSettings={() => {
                 setSettingsInitialTab('general');
-                setSettingsModalOpen(true);
+                setActivePage('settings');
                 setMobileMenuOpen(false);
               }}
             />
@@ -553,10 +579,7 @@ export default function App() {
           <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
-              onClick={() => {
-                setSettingsInitialTab('capture');
-                setSettingsModalOpen(true);
-              }}
+              onClick={() => setQuickCaptureModalOpen(true)}
               title="Zero Copy-Paste Quick Capture (Bookmarklet & Browser Extension)"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300"
             >
@@ -589,114 +612,128 @@ export default function App() {
           </div>
         </header>
 
-        {/* Scrollable Dashboard */}
+        {/* Scrollable Main Area: Settings Page OR Bookmarks Dashboard */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-          {/* Workspace Quick Launcher Strip (if any exist) */}
-          {workspaces.length > 0 && (
-            <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1 shrink-0 mr-1">
-                <Rocket className="w-3.5 h-3.5 text-violet-400" /> Launch:
-              </span>
-              {workspaces.map((ws) => (
-                <button
-                  key={ws.id}
-                  type="button"
-                  onClick={() => handleLaunchWorkspace(ws)}
-                  className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/80 hover:border-indigo-500/50 hover:bg-slate-800 text-xs font-medium text-slate-200 transition"
-                >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ws.color }} />
-                  {ws.name}
-                  <span className="text-[10px] text-slate-500">{ws.bookmarks.length}</span>
-                  <Play className="w-3 h-3 text-indigo-400 fill-current" />
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Top X Visited */}
-          {settings.show_top_visited && !searchQuery && selectedFolderId === null && !showUncategorized && selectedTagIds.length === 0 && (
-            <TopVisited
-              bookmarks={bookmarks}
-              count={settings.top_visited_count}
-              onChangeCount={(n) => handleUpdateSettings({ top_visited_count: n })}
-              onVisit={handleVisit}
+          {activePage === 'settings' ? (
+            <SettingsPage
+              initialTab={settingsInitialTab}
+              settings={settings}
+              tags={tags}
+              onBack={() => setActivePage('dashboard')}
+              onUpdateSettings={handleUpdateSettings}
+              onDataChanged={loadAll}
+              onToast={showToast}
             />
-          )}
-
-          {/* Section Header + View Switcher + Sort */}
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-100">
-                {showUncategorized
-                  ? 'Uncategorized Bookmarks'
-                  : activeFolder
-                  ? activeFolder.name
-                  : 'All Bookmarks'}
-                <span className="ml-2 text-xs font-normal text-slate-500">
-                  ({filteredBookmarks.length})
-                </span>
-              </h2>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* View Switcher */}
-              <div className="inline-flex items-center p-1 rounded-xl border border-slate-800 bg-slate-900/80 overflow-x-auto">
-                {VIEW_OPTIONS.map((v) => {
-                  const Icon = v.icon;
-                  const active = viewMode === v.id;
-                  return (
+          ) : (
+            <>
+              {/* Workspace Quick Launcher Strip (if any exist) */}
+              {workspaces.length > 0 && (
+                <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1 shrink-0 mr-1">
+                    <Rocket className="w-3.5 h-3.5 text-violet-400" /> Launch:
+                  </span>
+                  {workspaces.map((ws) => (
                     <button
-                      key={v.id}
+                      key={ws.id}
                       type="button"
-                      onClick={() => setViewMode(v.id)}
-                      title={`${v.label} View`}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                        active
-                          ? 'bg-indigo-600 text-white shadow'
-                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
-                      }`}
+                      onClick={() => handleLaunchWorkspace(ws)}
+                      className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/80 hover:border-indigo-500/50 hover:bg-slate-800 text-xs font-medium text-slate-200 transition"
                     >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span className="hidden lg:inline">{v.label}</span>
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ws.color }} />
+                      {ws.name}
+                      <span className="text-[10px] text-slate-500">{ws.bookmarks.length}</span>
+                      <Play className="w-3 h-3 text-indigo-400 fill-current" />
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+              )}
+
+              {/* Top X Visited */}
+              {settings.show_top_visited && !searchQuery && selectedFolderId === null && !showUncategorized && selectedTagIds.length === 0 && (
+                <TopVisited
+                  bookmarks={bookmarks}
+                  count={settings.top_visited_count}
+                  onChangeCount={(n) => handleUpdateSettings({ top_visited_count: n })}
+                  onVisit={handleVisit}
+                />
+              )}
+
+              {/* Section Header + View Switcher + Sort */}
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-100">
+                    {showUncategorized
+                      ? 'Uncategorized Bookmarks'
+                      : activeFolder
+                      ? activeFolder.name
+                      : 'All Bookmarks'}
+                    <span className="ml-2 text-xs font-normal text-slate-500">
+                      ({filteredBookmarks.length})
+                    </span>
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* View Switcher */}
+                  <div className="inline-flex items-center p-1 rounded-xl border border-slate-800 bg-slate-900/80 overflow-x-auto">
+                    {VIEW_OPTIONS.map((v) => {
+                      const Icon = v.icon;
+                      const active = viewMode === v.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => setViewMode(v.id)}
+                          title={`${v.label} View`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                            active
+                              ? 'bg-indigo-600 text-white shadow'
+                              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span className="hidden lg:inline">{v.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Sort */}
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value)}
+                    className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300 focus:outline-none"
+                  >
+                    <option value="created_desc">Newest First</option>
+                    <option value="visits_desc">Most Visited</option>
+                    <option value="title_asc">Alphabetical (A-Z)</option>
+                    <option value="created_asc">Oldest First</option>
+                  </select>
+                </div>
               </div>
 
-              {/* Sort */}
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300 focus:outline-none"
-              >
-                <option value="created_desc">Newest First</option>
-                <option value="visits_desc">Most Visited</option>
-                <option value="title_asc">Alphabetical (A-Z)</option>
-                <option value="created_asc">Oldest First</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Active Views */}
-          <BookmarkViews
-            viewMode={viewMode}
-            bookmarks={filteredBookmarks}
-            folders={folders}
-            onVisit={handleVisit}
-            onEdit={(bm) => {
-              setEditingBm(bm);
-              setBmModalOpen(true);
-            }}
-            onDelete={handleDeleteBookmark}
-            onTogglePin={handleTogglePin}
-            onRefreshFavicon={handleRefreshFavicon}
-            onTagClick={(tid) =>
-              setSelectedTagIds((prev) =>
-                prev.includes(tid) ? prev.filter((x) => x !== tid) : [...prev, tid]
-              )
-            }
-            onMoveBookmark={handleMoveBookmark}
-          />
+              {/* Active Views */}
+              <BookmarkViews
+                viewMode={viewMode}
+                bookmarks={filteredBookmarks}
+                folders={folders}
+                onVisit={handleVisit}
+                onEdit={(bm) => {
+                  setEditingBm(bm);
+                  setBmModalOpen(true);
+                }}
+                onDelete={handleDeleteBookmark}
+                onTogglePin={handleTogglePin}
+                onRefreshFavicon={handleRefreshFavicon}
+                onTagClick={(tid) =>
+                  setSelectedTagIds((prev) =>
+                    prev.includes(tid) ? prev.filter((x) => x !== tid) : [...prev, tid]
+                  )
+                }
+                onMoveBookmark={handleMoveBookmark}
+              />
+            </>
+          )}
         </main>
       </div>
 
@@ -773,14 +810,9 @@ export default function App() {
         }}
       />
 
-      <SettingsModal
-        open={settingsModalOpen}
-        initialTab={settingsInitialTab}
-        settings={settings}
-        tags={tags}
-        onClose={() => setSettingsModalOpen(false)}
-        onUpdateSettings={handleUpdateSettings}
-        onDataChanged={loadAll}
+      <QuickCaptureModal
+        open={quickCaptureModalOpen}
+        onClose={() => setQuickCaptureModalOpen(false)}
         onToast={showToast}
       />
 
@@ -799,7 +831,7 @@ export default function App() {
         onClose={() => setHelpModalOpen(false)}
         onCustomize={() => {
           setSettingsInitialTab('shortcuts');
-          setSettingsModalOpen(true);
+          setActivePage('settings');
         }}
       />
 
