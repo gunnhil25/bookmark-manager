@@ -17,6 +17,9 @@ interface BookmarkViewsProps {
   viewMode: ViewMode;
   bookmarks: Bookmark[];
   folders: Folder[];
+  selectionMode?: boolean;
+  selectedIds?: Set<number>;
+  onToggleSelect?: (id: number) => void;
   onVisit: (bm: Bookmark) => void;
   onEdit: (bm: Bookmark) => void;
   onDelete: (bm: Bookmark) => void;
@@ -115,6 +118,9 @@ export const BookmarkViews: React.FC<BookmarkViewsProps> = ({
   viewMode,
   bookmarks,
   folders,
+  selectionMode = false,
+  selectedIds,
+  onToggleSelect,
   onVisit,
   onEdit,
   onDelete,
@@ -124,6 +130,24 @@ export const BookmarkViews: React.FC<BookmarkViewsProps> = ({
   onMoveBookmark,
 }) => {
   const [treeCollapsed, setTreeCollapsed] = useState<Record<number, boolean>>({});
+  const isSelected = (id: number) => Boolean(selectedIds?.has(id));
+  const handleItemClick = (bm: Bookmark) => {
+    if (selectionMode && onToggleSelect) {
+      onToggleSelect(bm.id);
+    } else {
+      onVisit(bm);
+    }
+  };
+  const renderCheckbox = (bm: Bookmark) =>
+    selectionMode && onToggleSelect ? (
+      <input
+        type="checkbox"
+        checked={isSelected(bm.id)}
+        onChange={() => onToggleSelect(bm.id)}
+        onClick={(e) => e.stopPropagation()}
+        className="w-4 h-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500 shrink-0"
+      />
+    ) : null;
   const folderById = useMemo(() => {
     const map: Record<number, Folder> = {};
     for (const f of folders) map[f.id] = f;
@@ -150,9 +174,12 @@ export const BookmarkViews: React.FC<BookmarkViewsProps> = ({
           return (
             <div
               key={bm.id}
-              onClick={() => onVisit(bm)}
-              className="group flex items-center gap-3 px-4 py-2.5 hover:bg-slate-800/50 cursor-pointer transition-colors"
+              onClick={() => handleItemClick(bm)}
+              className={`group flex items-center gap-3 px-4 py-2.5 cursor-pointer transition-colors ${
+                isSelected(bm.id) ? 'bg-indigo-500/15' : 'hover:bg-slate-800/50'
+              }`}
             >
+              {renderCheckbox(bm)}
               <Favicon faviconPath={bm.favicon_path} url={bm.url} title={bm.title} size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
@@ -310,17 +337,22 @@ export const BookmarkViews: React.FC<BookmarkViewsProps> = ({
           return (
             <div
               key={bm.id}
-              onClick={() => onVisit(bm)}
+              onClick={() => handleItemClick(bm)}
               style={{
                 backgroundImage: `radial-gradient(circle at top right, ${accent}18, transparent 60%)`,
               }}
-              className={`group relative rounded-2xl border border-slate-800/80 bg-slate-900/70 hover:border-indigo-500/50 p-4 flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5 ${
+              className={`group relative rounded-2xl border p-4 flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5 ${
+                isSelected(bm.id)
+                  ? 'border-indigo-500 bg-indigo-500/15'
+                  : 'border-slate-800/80 bg-slate-900/70 hover:border-indigo-500/50'
+              } ${
                 isHero ? 'sm:col-span-2 sm:row-span-2' : isWide ? 'sm:col-span-2' : ''
               }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
+                    {renderCheckbox(bm)}
                     <Favicon
                       faviconPath={bm.favicon_path}
                       url={bm.url}
@@ -534,10 +566,17 @@ export const BookmarkViews: React.FC<BookmarkViewsProps> = ({
         {bookmarks.map((bm) => (
           <div
             key={bm.id}
-            onClick={() => onVisit(bm)}
+            onClick={() => handleItemClick(bm)}
             title={`${bm.title || getDomain(bm.url)}\n${bm.url}`}
-            className="group relative flex flex-col items-center p-3 rounded-2xl border border-slate-800/80 bg-slate-900/60 hover:bg-slate-800/80 hover:border-indigo-500/50 cursor-pointer transition-all hover:-translate-y-0.5"
+            className={`group relative flex flex-col items-center p-3 rounded-2xl border cursor-pointer transition-all hover:-translate-y-0.5 ${
+              isSelected(bm.id)
+                ? 'border-indigo-500 bg-indigo-500/15'
+                : 'border-slate-800/80 bg-slate-900/60 hover:bg-slate-800/80 hover:border-indigo-500/50'
+            }`}
           >
+            {selectionMode && (
+              <div className="absolute top-1.5 left-1.5">{renderCheckbox(bm)}</div>
+            )}
             <Favicon faviconPath={bm.favicon_path} url={bm.url} title={bm.title} size="xl" />
             <span className="mt-2 text-[11px] font-medium text-slate-200 truncate w-full text-center">
               {bm.title || getDomain(bm.url)}
@@ -566,12 +605,17 @@ export const BookmarkViews: React.FC<BookmarkViewsProps> = ({
         return (
           <div
             key={bm.id}
-            onClick={() => onVisit(bm)}
-            className="group rounded-2xl border border-slate-800/80 bg-slate-900/65 hover:border-indigo-500/50 p-4 flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5"
+            onClick={() => handleItemClick(bm)}
+            className={`group rounded-2xl border p-4 flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5 ${
+              isSelected(bm.id)
+                ? 'border-indigo-500 bg-indigo-500/15'
+                : 'border-slate-800/80 bg-slate-900/65 hover:border-indigo-500/50'
+            }`}
           >
             <div>
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
+                  {renderCheckbox(bm)}
                   <Favicon faviconPath={bm.favicon_path} url={bm.url} title={bm.title} size="md" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">

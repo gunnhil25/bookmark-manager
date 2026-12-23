@@ -4,33 +4,44 @@ import {
   FileCode2,
   FileJson,
   FileText,
+  Fingerprint,
   Keyboard,
+  Loader2,
+  LogOut,
+  Plus,
   RefreshCw,
   RotateCcw,
   Settings as SettingsIcon,
+  ShieldCheck,
   Sliders,
+  Sparkles,
   Tag as TagIcon,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { api } from '../api';
-import { AppSettings, Tag, ViewMode } from '../types';
+import { api, getAuthenticatedUrl } from '../api';
+import { AppSettings, Passkey, Tag, User, ViewMode } from '../types';
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_LABELS,
   eventToShortcut,
   formatShortcut,
 } from '../utils/shortcuts';
+import { createPasskeyCredential, isWebAuthnAvailable } from '../utils/webauthn';
 
-export type SettingsTab = 'general' | 'import' | 'shortcuts' | 'tags';
+export type SettingsTab = 'general' | 'import' | 'shortcuts' | 'tags' | 'account';
 
 interface SettingsPageProps {
   initialTab?: SettingsTab;
   settings: AppSettings;
   tags: Tag[];
+  user: User | null;
+  authEnabled: boolean;
   onBack: () => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onDataChanged: () => void;
+  onOpenAutoTag: () => void;
+  onLogout: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -38,9 +49,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   initialTab = 'general',
   settings,
   tags,
+  user,
+  authEnabled,
   onBack,
   onUpdateSettings,
   onDataChanged,
+  onOpenAutoTag,
+  onLogout,
   onToast,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -51,9 +66,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [recordingKey, setRecordingKey] = useState<string | null>(null);
   const [refreshingFavicons, setRefreshingFavicons] = useState(false);
 
+  // Passkeys state
+  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [passkeyName, setPasskeyName] = useState('Bitwarden');
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const webAuthnOk = isWebAuthnAvailable();
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (tab === 'account' && authEnabled) {
+      api.listPasskeys().then(setPasskeys).catch(() => {});
+    }
+  }, [tab, authEnabled]);
+
+  const handleRegisterPasskey = async () => {
+    setAddingPasskey(true);
+    try {
+      const { challenge_id, options } = await api.passkeyRegisterOptions();
+      const credential = await createPasskeyCredential(options);
+      await api.passkeyRegisterVerify({
+        challenge_id,
+        device_name: passkeyName.trim() || 'Passkey',
+        credential,
+      });
+      const list = await api.listPasskeys();
+      setPasskeys(list);
+      onToast('Passkey registered! You can now sign in with Bitwarden / biometrics.');
+    } catch (err: any) {
+      onToast(`Passkey error: ${err?.message || 'Registration failed'}`);
+    } finally {
+      setAddingPasskey(false);
+    }
+  };
+
+  const handleDeletePasskey = async (pk: Passkey) => {
+    if (!confirm(`Remove passkey "${pk.device_name}"?`)) return;
+    await api.deletePasskey(pk.id);
+    setPasskeys((prev) => prev.filter((x) => x.id !== pk.id));
+    onToast('Passkey removed');
+  };
 
   const handleHtmlImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -141,6 +195,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     { id: 'import', label: 'Import & Export', icon: Upload },
     { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
     { id: 'tags', label: 'Manage Tags', icon: TagIcon },
+    ...(authEnabled ? [{ id: 'account' as const, label: 'Account & Passkeys', icon: ShieldCheck }] : []),
   ] as const;
 
   return (
@@ -199,6 +254,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="checkbox"
                 checked={settings.show_top_visited}
                 onChange={(e) => onUpdateSettings({ show_top_visited: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-indigo-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-medium text-slate-200">Show Rediscover Unvisited Widget</div>
+                <div className="text-xs text-slate-500">Surface 3 random unvisited bookmarks on the dashboard to check out someday</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.show_rediscover ?? true}
+                onChange={(e) => onUpdateSettings({ show_rediscover: e.target.checked })}
                 className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-indigo-500"
               />
             </div>
@@ -339,7 +407,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <a
-                  href="/api/v1/export/html"
+                  href={getAuthenticatedUrl('/export/html')}
                   download="bookmarks.html"
                   className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-100 transition"
                 >
@@ -347,7 +415,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   Export HTML
                 </a>
                 <a
-                  href="/api/v1/export/json"
+                  href={getAuthenticatedUrl('/export/json')}
                   download="bookmarks-backup.json"
                   className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-100 transition"
                 >
@@ -355,7 +423,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   Export JSON
                 </a>
                 <a
-                  href="/api/v1/export/markdown"
+                  href={getAuthenticatedUrl('/export/markdown')}
                   download="bookmarks.md"
                   className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-100 transition"
                 >
@@ -408,10 +476,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         )}
 
         {tab === 'tags' && (
-          <div className="space-y-3">
-            <p className="text-xs text-slate-400">
-              Customize tag colors or remove tags you no longer need.
-            </p>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-400">
+                Customize tag colors, remove tags, or review auto-suggested tags across your entire library.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenAutoTag}
+                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Auto-Tag Review
+              </button>
+            </div>
             {tags.length === 0 ? (
               <p className="text-xs text-slate-500 py-10 text-center">No tags created yet.</p>
             ) : (
@@ -439,6 +516,90 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {tab === 'account' && user && (
+          <div className="space-y-6">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-semibold text-slate-100">{user.display_name}</div>
+                <div className="text-xs text-slate-400">
+                  @{user.username} {user.is_admin ? '· Admin' : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Sign Out
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <Fingerprint className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-semibold text-slate-100">Passkeys (Bitwarden / Biometrics)</h3>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Register a passkey saved in Bitwarden, Windows Hello, Touch ID, or a hardware security key for
+                passwordless sign-in.
+              </p>
+
+              {!webAuthnOk ? (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+                  Passkeys require a secure context (HTTPS via Nginx/Caddy/Tailscale Serve, or <code>localhost</code>).
+                  You are currently connected over plain HTTP.
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={passkeyName}
+                    onChange={(e) => setPasskeyName(e.target.value)}
+                    placeholder="Device / vault name (e.g. Bitwarden)"
+                    className="flex-1 min-w-[200px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={addingPasskey}
+                    onClick={handleRegisterPasskey}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {addingPasskey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    Register Passkey
+                  </button>
+                </div>
+              )}
+
+              {passkeys.length > 0 && (
+                <div className="divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-900/60">
+                  {passkeys.map((pk) => (
+                    <div key={pk.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-medium text-slate-200">{pk.device_name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          Added {pk.created_at.slice(0, 10)}
+                          {pk.last_used_at ? ` · Last used ${pk.last_used_at.slice(0, 10)}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePasskey(pk)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

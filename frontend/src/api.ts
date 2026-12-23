@@ -1,31 +1,117 @@
 import {
   AppSettings,
+  BatchAutoTagProposal,
   Bookmark,
   DuplicateGroup,
   Folder,
+  LinkCheckStatus,
   MetadataResponse,
+  Passkey,
+  SmartCollection,
   Tag,
+  User,
   Workspace,
 } from './types';
 
 const BASE = '/api/v1';
+const TOKEN_KEY = 'bm_access_token';
+
+export function getAuthToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setAuthToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function getAuthenticatedUrl(path: string): string {
+  const token = getAuthToken();
+  if (!token) return `${BASE}${path}`;
+  const sep = path.includes('?') ? '&' : '?';
+  return `${BASE}${path}${sep}token=${encodeURIComponent(token)}`;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((init?.headers as Record<string, string>) || {}),
+  };
+
   const res = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: {
-      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(init?.headers || {}),
-    },
+    headers,
   });
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(errText || `Request failed (${res.status})`);
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.detail) message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+    } catch {
+      const txt = await res.text().catch(() => '');
+      if (txt) message = txt;
+    }
+    const err = new Error(message) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
 
 export const api = {
+  // Auth & Passkeys
+  getAuthStatus(): Promise<{ auth_enabled: boolean; has_users: boolean; has_passkeys: boolean }> {
+    return request('/auth/status');
+  },
+
+  register(payload: { username: string; password: string; display_name?: string }): Promise<{ access_token: string; user: User }> {
+    return request('/auth/register', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  login(payload: { username: string; password: string }): Promise<{ access_token: string; user: User }> {
+    return request('/auth/login', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  getMe(): Promise<User> {
+    return request('/auth/me');
+  },
+
+  listPasskeys(): Promise<Passkey[]> {
+    return request('/auth/passkeys');
+  },
+
+  deletePasskey(id: number): Promise<{ deleted: boolean }> {
+    return request(`/auth/passkeys/${id}`, { method: 'DELETE' });
+  },
+
+  passkeyRegisterOptions(): Promise<{ challenge_id: string; options: any }> {
+    return request('/auth/passkey/register/options', { method: 'POST' });
+  },
+
+  passkeyRegisterVerify(payload: {
+    challenge_id: string;
+    device_name: string;
+    credential: Record<string, any>;
+  }): Promise<Passkey> {
+    return request('/auth/passkey/register/verify', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  passkeyLoginOptions(username?: string): Promise<{ challenge_id: string; options: any }> {
+    return request('/auth/passkey/login/options', {
+      method: 'POST',
+      body: JSON.stringify({ username: username || null }),
+    });
+  },
+
+  passkeyLoginVerify(payload: {
+    challenge_id: string;
+    credential: Record<string, any>;
+  }): Promise<{ access_token: string; user: User }> {
+    return request('/auth/passkey/login/verify', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
   // Bookmarks
   listBookmarks(params?: {
     q?: string;
@@ -100,6 +186,58 @@ export const api = {
     });
   },
 
+  bulkMoveBookmarks(bookmark_ids: number[], folder_id: number | null): Promise<{ updated: number }> {
+    return request('/bookmarks/bulk-move', {
+      method: 'POST',
+      body: JSON.stringify({ bookmark_ids, folder_id }),
+    });
+  },
+
+  bulkTagBookmarks(bookmark_ids: number[], tag_ids: number[]): Promise<{ added: number }> {
+    return request('/bookmarks/bulk-tag', {
+      method: 'POST',
+      body: JSON.stringify({ bookmark_ids, tag_ids }),
+    });
+  },
+
+  bulkDeleteBookmarks(bookmark_ids: number[]): Promise<{ deleted: number }> {
+    return request('/bookmarks/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ bookmark_ids }),
+    });
+  },
+
+  // Batch Auto-Tag
+  batchAutoSuggestTags(untaggedOnly: boolean): Promise<{
+    total_scanned: number;
+    matched: number;
+    proposals: BatchAutoTagProposal[];
+  }> {
+    return request('/tags/auto-suggest-batch', {
+      method: 'POST',
+      body: JSON.stringify({ untagged_only: untaggedOnly }),
+    });
+  },
+
+  batchApplyTags(items: { bookmark_id: number; tags: { name: string; color: string }[] }[]): Promise<{
+    applied_links: number;
+    created_tags: number;
+  }> {
+    return request('/tags/apply-batch', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  },
+
+  // Dead Link Checker
+  startLinkCheck(): Promise<LinkCheckStatus> {
+    return request('/links/check', { method: 'POST' });
+  },
+
+  getLinkCheckStatus(): Promise<LinkCheckStatus> {
+    return request('/links/check/status');
+  },
+
   // Folders
   listFolders(): Promise<Folder[]> {
     return request<Folder[]>('/folders');
@@ -170,12 +308,38 @@ export const api = {
     return request<Workspace>(`/workspaces/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
   },
 
+  addBookmarksToWorkspace(workspaceId: number, bookmarkIds: number[]): Promise<Workspace> {
+    return request<Workspace>(`/workspaces/${workspaceId}/add-bookmarks`, {
+      method: 'POST',
+      body: JSON.stringify({ bookmark_ids: bookmarkIds }),
+    });
+  },
+
   deleteWorkspace(id: number): Promise<{ deleted: boolean }> {
     return request(`/workspaces/${id}`, { method: 'DELETE' });
   },
 
   launchWorkspace(id: number): Promise<{ workspace_id: number; urls: string[]; count: number }> {
     return request(`/workspaces/${id}/launch`, { method: 'POST' });
+  },
+
+  // Smart Collections
+  listCollections(): Promise<SmartCollection[]> {
+    return request<SmartCollection[]>('/collections');
+  },
+
+  createCollection(payload: {
+    name: string;
+    color: string;
+    filters: Record<string, any>;
+    tag_ids: number[];
+    sort_by: string;
+  }): Promise<SmartCollection> {
+    return request<SmartCollection>('/collections', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  deleteCollection(id: number): Promise<{ deleted: boolean }> {
+    return request(`/collections/${id}`, { method: 'DELETE' });
   },
 
   // Duplicates

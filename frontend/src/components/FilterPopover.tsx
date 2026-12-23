@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Filter, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, Filter, Layers, RotateCcw, X } from 'lucide-react';
 import { getDomain } from '../api';
 import { Bookmark, Folder, Tag } from '../types';
 
@@ -38,6 +38,7 @@ interface FilterPopoverProps {
   onChangeFilters: (next: BookmarkFilters) => void;
   onToggleTag: (id: number) => void;
   onClearAll: () => void;
+  onSaveCollection: (name: string) => Promise<void>;
 }
 
 export function countActiveFilters(filters: BookmarkFilters, selectedTagIds: number[]): number {
@@ -63,8 +64,11 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({
   onChangeFilters,
   onToggleTag,
   onClearAll,
+  onSaveCollection,
 }) => {
   const [open, setOpen] = useState(false);
+  const [collectionName, setCollectionName] = useState('');
+  const [savingCol, setSavingCol] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -336,6 +340,40 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          )}
+          {/* Save as Smart Collection */}
+          {activeCount > 0 && (
+            <div className="pt-3 border-t border-slate-800 space-y-1.5">
+              <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1">
+                <Layers className="w-3 h-3 text-indigo-400" /> Save as Smart Collection
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={collectionName}
+                  onChange={(e) => setCollectionName(e.target.value)}
+                  placeholder="e.g. Unvisited GitHub Repos"
+                  className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingCol || !collectionName.trim()}
+                  onClick={async () => {
+                    setSavingCol(true);
+                    try {
+                      await onSaveCollection(collectionName.trim());
+                      setCollectionName('');
+                      setOpen(false);
+                    } finally {
+                      setSavingCol(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  Save
+                </button>
               </div>
             </div>
           )}

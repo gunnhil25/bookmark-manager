@@ -8,20 +8,27 @@ import {
   FolderOpen,
   FolderPlus,
   Inbox,
+  Layers,
+  Link2Off,
+  LogOut,
   Pencil,
   Play,
   Plus,
   Rocket,
   Settings,
+  Sparkles,
   Tag as TagIcon,
   Trash2,
 } from 'lucide-react';
-import { Folder, Tag, Workspace } from '../types';
+import { Folder, SmartCollection, Tag, User, Workspace } from '../types';
 
 interface SidebarProps {
   folders: Folder[];
   tags: Tag[];
   workspaces: Workspace[];
+  collections: SmartCollection[];
+  user: User | null;
+  authEnabled: boolean;
   totalBookmarks: number;
   uncategorizedCount: number;
   duplicateCount: number;
@@ -40,14 +47,22 @@ interface SidebarProps {
   onNewTag: () => void;
   onLaunchWorkspace: (ws: Workspace) => void;
   onOpenWorkspaces: () => void;
+  onApplyCollection: (col: SmartCollection) => void;
+  onDeleteCollection: (col: SmartCollection) => void;
   onOpenDuplicates: () => void;
+  onOpenLinkChecker: () => void;
+  onOpenAutoTag: () => void;
   onOpenSettings: () => void;
+  onLogout: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   folders,
   tags,
   workspaces,
+  collections,
+  user,
+  authEnabled,
   totalBookmarks,
   uncategorizedCount,
   duplicateCount,
@@ -66,8 +81,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNewTag,
   onLaunchWorkspace,
   onOpenWorkspaces,
+  onApplyCollection,
+  onDeleteCollection,
   onOpenDuplicates,
+  onOpenLinkChecker,
+  onOpenAutoTag,
   onOpenSettings,
+  onLogout,
 }) => {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
 
@@ -269,6 +289,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
+        {/* Smart Collections */}
+        {collections.length > 0 && (
+          <div>
+            <div className="px-2 mb-1.5 flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                <Layers className="w-3 h-3" /> Smart Collections
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {collections.map((col) => (
+                <div
+                  key={col.id}
+                  onClick={() => onApplyCollection(col)}
+                  className="group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800/70 cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: col.color }} />
+                    <span className="truncate">{col.name}</span>
+                  </span>
+                  <button
+                    type="button"
+                    title="Delete collection"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteCollection(col);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Folders Tree */}
         <div>
           <div className="px-2 mb-1.5 flex items-center justify-between">
@@ -353,6 +409,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-2.5 border-t border-slate-800/80 space-y-1">
         <button
           type="button"
+          onClick={onOpenAutoTag}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800/80 transition-colors"
+        >
+          <Sparkles className="w-4 h-4 text-indigo-400" />
+          Auto-Tag Review
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenLinkChecker}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800/80 transition-colors"
+        >
+          <Link2Off className="w-4 h-4 text-rose-400" />
+          Dead Link Checker
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenDuplicates}
           className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800/80 transition-colors"
         >
@@ -379,6 +453,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Settings className={`w-4 h-4 ${isSettingsPage ? 'text-indigo-400' : 'text-slate-400'}`} />
           Settings, Import & Export
         </button>
+
+        {authEnabled && user && (
+          <div className="pt-1.5 mt-1 border-t border-slate-800/80 flex items-center justify-between px-2 py-1">
+            <span className="text-[11px] text-slate-400 truncate">{user.display_name}</span>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign Out"
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -7,6 +7,21 @@ export type ViewMode =
   | 'kanban'
   | 'dock';
 
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+  created_at: string;
+}
+
+export interface Passkey {
+  id: number;
+  device_name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
 export interface Tag {
   id: number;
   name: string;
@@ -81,6 +96,44 @@ export interface DuplicateGroup {
   folder_paths: Record<number, string>;
 }
 
+export interface SmartCollection {
+  id: number;
+  name: string;
+  color: string;
+  filters: Record<string, any>;
+  tag_ids: number[];
+  sort_by: string;
+  created_at: string;
+}
+
+export interface LinkCheckItem {
+  bookmark_id: number;
+  url: string;
+  title: string;
+  favicon_path: string | null;
+  folder_path: string;
+  status_code: number | null;
+  category: 'dead' | 'error' | 'redirect';
+  error_message: string;
+  final_url: string | null;
+}
+
+export interface LinkCheckStatus {
+  status: 'idle' | 'running' | 'completed';
+  checked: number;
+  total: number;
+  results: LinkCheckItem[];
+}
+
+export interface BatchAutoTagProposal {
+  bookmark_id: number;
+  title: string;
+  url: string;
+  favicon_path: string | null;
+  current_tags: Tag[];
+  suggested_tags: SuggestedTag[];
+}
+
 export interface KeyboardShortcuts {
   search: string;
   command_palette: string;
@@ -104,6 +157,7 @@ export interface AppSettings {
   top_visited_count: number;
   default_view: ViewMode;
   show_top_visited: boolean;
+  show_rediscover: boolean;
   open_in_new_tab: boolean;
   theme: 'dark' | 'light';
   keyboard_shortcuts: KeyboardShortcuts;

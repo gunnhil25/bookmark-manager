@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckSquare,
   Columns3,
   FolderTree,
   Grid2x2,
   Keyboard,
   LayoutGrid,
   List,
+  Loader2,
   Menu,
   Play,
   Plus,
@@ -16,9 +18,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api, getDomain } from './api';
+import { api, getAuthToken, getDomain, setAuthToken } from './api';
+import { AuthScreen } from './components/AuthScreen';
+import { AutoTagModal } from './components/AutoTagModal';
 import { BookmarkModal } from './components/BookmarkModal';
 import { BookmarkViews } from './components/BookmarkViews';
+import { BulkActionBar } from './components/BulkActionBar';
 import { CommandPalette } from './components/CommandPalette';
 import { DuplicatesModal } from './components/DuplicatesModal';
 import {
@@ -28,7 +33,9 @@ import {
   countActiveFilters,
 } from './components/FilterPopover';
 import { FolderModal } from './components/FolderModal';
+import { LinkCheckerModal } from './components/LinkCheckerModal';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { RediscoverWidget } from './components/RediscoverWidget';
 import { SettingsPage, SettingsTab } from './components/SettingsPage';
 import { ShortcutsHelpModal } from './components/ShortcutsHelpModal';
 import { Sidebar } from './components/Sidebar';
@@ -40,7 +47,9 @@ import {
   Bookmark,
   DuplicateGroup,
   Folder,
+  SmartCollection,
   Tag,
+  User,
   ViewMode,
   Workspace,
 } from './types';
@@ -50,6 +59,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   top_visited_count: 6,
   default_view: 'bento',
   show_top_visited: true,
+  show_rediscover: true,
   open_in_new_tab: true,
   theme: 'dark',
   keyboard_shortcuts: DEFAULT_SHORTCUTS,
@@ -66,10 +76,18 @@ const VIEW_OPTIONS: { id: ViewMode; label: string; icon: React.ComponentType<{ c
 ];
 
 export default function App() {
+  // Auth state
+  const [authReady, setAuthReady] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(true);
+  const [hasUsers, setHasUsers] = useState(false);
+  const [hasPasskeys, setHasPasskeys] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [collections, setCollections] = useState<SmartCollection[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
 
@@ -79,6 +97,8 @@ export default function App() {
   const [filters, setFilters] = useState<BookmarkFilters>(DEFAULT_FILTERS);
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
   const [visibleLimit, setVisibleLimit] = useState<number>(60);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedBookmarkIds, setSelectedBookmarkIds] = useState<Set<number>>(new Set());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const selectedFolderId = filters.folderMode === 'folder' ? filters.folderId : null;
@@ -99,6 +119,8 @@ export default function App() {
 
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
+  const [linkCheckerModalOpen, setLinkCheckerModalOpen] = useState(false);
+  const [autoTagModalOpen, setAutoTagModalOpen] = useState(false);
   const [quickCaptureModalOpen, setQuickCaptureModalOpen] = useState(false);
   const [activePage, setActivePage] = useState<'dashboard' | 'settings'>('dashboard');
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
@@ -120,11 +142,12 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [bms, flds, tgs, wss, dups, stgs] = await Promise.all([
+      const [bms, flds, tgs, wss, cols, dups, stgs] = await Promise.all([
         api.listBookmarks(),
         api.listFolders(),
         api.listTags(),
         api.listWorkspaces(),
+        api.listCollections(),
         api.listDuplicates(),
         api.getSettings(),
       ]);
@@ -132,17 +155,50 @@ export default function App() {
       setFolders(flds);
       setTags(tgs);
       setWorkspaces(wss);
+      setCollections(cols);
       setDuplicates(dups);
       setSettings(stgs);
       return stgs;
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.status === 401) {
+        setAuthToken(null);
+        setUser(null);
+      }
       console.error('Failed to load data', err);
       return null;
     }
   }, []);
 
-  // Initial load + handle ?quickadd=1&url=...&title=... from bookmarklet / extension
+  // Auth bootstrap
   useEffect(() => {
+    const boot = async () => {
+      try {
+        const st = await api.getAuthStatus();
+        setAuthEnabled(st.auth_enabled);
+        setHasUsers(st.has_users);
+        setHasPasskeys(st.has_passkeys);
+        if (!st.auth_enabled || getAuthToken()) {
+          try {
+            const me = await api.getMe();
+            setUser(me);
+          } catch {
+            setAuthToken(null);
+            setUser(null);
+          }
+        }
+      } catch {
+        // ignore
+      } finally {
+        setAuthReady(true);
+      }
+    };
+    boot();
+  }, []);
+
+  // Load user's library once authenticated + handle ?quickadd=1
+  useEffect(() => {
+    if (!authReady) return;
+    if (authEnabled && !user) return;
     loadAll().then((stgs) => {
       if (stgs?.default_view) {
         setViewMode(stgs.default_view);
@@ -157,10 +213,23 @@ export default function App() {
       setQuickAddUrl(u);
       setQuickAddTitle(t);
       setBmModalOpen(true);
-      // Clean URL without reloading
       window.history.replaceState({}, '', window.location.pathname);
     }
-  }, []);
+  }, [authReady, authEnabled, user, loadAll]);
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    setUser(null);
+    setBookmarks([]);
+    setFolders([]);
+    setTags([]);
+    setWorkspaces([]);
+    setCollections([]);
+    setDuplicates([]);
+    setActivePage('dashboard');
+    setSelectionMode(false);
+    setSelectedBookmarkIds(new Set());
+  };
 
   // Reset pagination chunk when filters/search/sort change
   useEffect(() => {
@@ -475,7 +544,64 @@ export default function App() {
     }
   };
 
+  const toggleBookmarkSelect = (id: number) => {
+    setSelectedBookmarkIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSaveCollection = async (name: string) => {
+    await api.createCollection({
+      name,
+      color: '#6366f1',
+      filters,
+      tag_ids: selectedTagIds,
+      sort_by: sortBy,
+    });
+    await loadAll();
+    showToast(`Saved Smart Collection "${name}"`);
+  };
+
+  const handleApplyCollection = (col: SmartCollection) => {
+    setFilters({ ...DEFAULT_FILTERS, ...(col.filters as Partial<BookmarkFilters>) });
+    setSelectedTagIds(col.tag_ids || []);
+    if (col.sort_by) setSortBy(col.sort_by);
+    setActivePage('dashboard');
+    showToast(`Applied "${col.name}"`);
+  };
+
+  const handleDeleteCollection = async (col: SmartCollection) => {
+    if (!confirm(`Delete Smart Collection "${col.name}"?`)) return;
+    await api.deleteCollection(col.id);
+    await loadAll();
+    showToast('Smart Collection deleted');
+  };
+
   const activeFolder = folders.find((f) => f.id === selectedFolderId);
+
+  if (!authReady) {
+    return (
+      <div className="h-screen bg-slate-950 text-slate-400 flex items-center justify-center gap-2 text-sm">
+        <Loader2 className="w-5 h-5 animate-spin text-indigo-400" /> Loading Bookmark Manager...
+      </div>
+    );
+  }
+
+  if (authEnabled && !user) {
+    return (
+      <AuthScreen
+        hasUsers={hasUsers}
+        hasPasskeys={hasPasskeys}
+        onAuthenticated={(u) => {
+          setUser(u);
+          setHasUsers(true);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="h-screen flex bg-slate-950 text-slate-100 overflow-hidden">
@@ -485,6 +611,9 @@ export default function App() {
           folders={folders}
           tags={tags}
           workspaces={workspaces}
+          collections={collections}
+          user={user}
+          authEnabled={authEnabled}
           totalBookmarks={bookmarks.length}
           uncategorizedCount={uncategorizedCount}
           duplicateCount={duplicates.length}
@@ -527,11 +656,16 @@ export default function App() {
           }}
           onLaunchWorkspace={handleLaunchWorkspace}
           onOpenWorkspaces={() => setWorkspaceModalOpen(true)}
+          onApplyCollection={handleApplyCollection}
+          onDeleteCollection={handleDeleteCollection}
           onOpenDuplicates={() => setDuplicatesModalOpen(true)}
+          onOpenLinkChecker={() => setLinkCheckerModalOpen(true)}
+          onOpenAutoTag={() => setAutoTagModalOpen(true)}
           onOpenSettings={() => {
             setSettingsInitialTab('general');
             setActivePage('settings');
           }}
+          onLogout={handleLogout}
         />
       </div>
 
@@ -543,6 +677,9 @@ export default function App() {
               folders={folders}
               tags={tags}
               workspaces={workspaces}
+              collections={collections}
+              user={user}
+              authEnabled={authEnabled}
               totalBookmarks={bookmarks.length}
               uncategorizedCount={uncategorizedCount}
               duplicateCount={duplicates.length}
@@ -591,8 +728,21 @@ export default function App() {
                 setWorkspaceModalOpen(true);
                 setMobileMenuOpen(false);
               }}
+              onApplyCollection={(c) => {
+                handleApplyCollection(c);
+                setMobileMenuOpen(false);
+              }}
+              onDeleteCollection={handleDeleteCollection}
               onOpenDuplicates={() => {
                 setDuplicatesModalOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              onOpenLinkChecker={() => {
+                setLinkCheckerModalOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              onOpenAutoTag={() => {
+                setAutoTagModalOpen(true);
                 setMobileMenuOpen(false);
               }}
               onOpenSettings={() => {
@@ -600,6 +750,7 @@ export default function App() {
                 setActivePage('settings');
                 setMobileMenuOpen(false);
               }}
+              onLogout={handleLogout}
             />
           </div>
           <div className="flex-1 bg-black/60" onClick={() => setMobileMenuOpen(false)} />
@@ -684,9 +835,13 @@ export default function App() {
               initialTab={settingsInitialTab}
               settings={settings}
               tags={tags}
+              user={user}
+              authEnabled={authEnabled}
               onBack={() => setActivePage('dashboard')}
               onUpdateSettings={handleUpdateSettings}
               onDataChanged={loadAll}
+              onOpenAutoTag={() => setAutoTagModalOpen(true)}
+              onLogout={handleLogout}
               onToast={showToast}
             />
           ) : (
@@ -721,6 +876,11 @@ export default function App() {
                   onChangeCount={(n) => handleUpdateSettings({ top_visited_count: n })}
                   onVisit={handleVisit}
                 />
+              )}
+
+              {/* Rediscover Unvisited Bookmarks */}
+              {(settings.show_rediscover ?? true) && !searchQuery && activeFilterCount === 0 && (
+                <RediscoverWidget bookmarks={bookmarks} onVisit={handleVisit} />
               )}
 
               {/* Section Header + View Switcher + Filter + Sort */}
@@ -764,6 +924,28 @@ export default function App() {
                     })}
                   </div>
 
+                  {/* Bulk Select Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectionMode) {
+                        setSelectionMode(false);
+                        setSelectedBookmarkIds(new Set());
+                      } else {
+                        setSelectionMode(true);
+                      }
+                    }}
+                    title="Bulk select bookmarks"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                      selectionMode
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{selectionMode ? 'Done' : 'Select'}</span>
+                  </button>
+
                   {/* Filter Dropdown Picker */}
                   <FilterPopover
                     filters={filters}
@@ -781,6 +963,7 @@ export default function App() {
                       setFilters(DEFAULT_FILTERS);
                       setSelectedTagIds([]);
                     }}
+                    onSaveCollection={handleSaveCollection}
                   />
 
                   {/* Sort Dropdown Picker */}
@@ -897,6 +1080,9 @@ export default function App() {
                 viewMode={viewMode}
                 bookmarks={displayedBookmarks}
                 folders={folders}
+                selectionMode={selectionMode}
+                selectedIds={selectedBookmarkIds}
+                onToggleSelect={toggleBookmarkSelect}
                 onVisit={handleVisit}
                 onEdit={(bm) => {
                   setEditingBm(bm);
@@ -1011,6 +1197,64 @@ export default function App() {
         onResolved={() => {
           loadAll();
           showToast('Duplicates cleaned up');
+        }}
+      />
+
+      <LinkCheckerModal
+        open={linkCheckerModalOpen}
+        onClose={() => setLinkCheckerModalOpen(false)}
+        onChanged={loadAll}
+        onToast={showToast}
+      />
+
+      <AutoTagModal
+        open={autoTagModalOpen}
+        onClose={() => setAutoTagModalOpen(false)}
+        onApplied={loadAll}
+        onToast={showToast}
+      />
+
+      <BulkActionBar
+        selectedCount={selectedBookmarkIds.size}
+        totalVisible={displayedBookmarks.length}
+        folders={folders}
+        tags={tags}
+        workspaces={workspaces}
+        onSelectAllVisible={() =>
+          setSelectedBookmarkIds(new Set(displayedBookmarks.map((b) => b.id)))
+        }
+        onClear={() => {
+          setSelectedBookmarkIds(new Set());
+          setSelectionMode(false);
+        }}
+        onMoveToFolder={async (fid) => {
+          const ids = Array.from(selectedBookmarkIds);
+          await api.bulkMoveBookmarks(ids, fid);
+          await loadAll();
+          setSelectedBookmarkIds(new Set());
+          setSelectionMode(false);
+          showToast(`Moved ${ids.length} bookmark(s)`);
+        }}
+        onAddTag={async (tid) => {
+          const ids = Array.from(selectedBookmarkIds);
+          await api.bulkTagBookmarks(ids, [tid]);
+          await loadAll();
+          showToast(`Tagged ${ids.length} bookmark(s)`);
+        }}
+        onAddToWorkspace={async (wid) => {
+          const ids = Array.from(selectedBookmarkIds);
+          await api.addBookmarksToWorkspace(wid, ids);
+          await loadAll();
+          showToast(`Added ${ids.length} bookmark(s) to workspace`);
+        }}
+        onDeleteSelected={async () => {
+          const ids = Array.from(selectedBookmarkIds);
+          if (!confirm(`Permanently delete ${ids.length} selected bookmark(s)?`)) return;
+          await api.bulkDeleteBookmarks(ids);
+          await loadAll();
+          setSelectedBookmarkIds(new Set());
+          setSelectionMode(false);
+          showToast(`Deleted ${ids.length} bookmark(s)`);
         }}
       />
 
