@@ -8,6 +8,8 @@ import {
   Keyboard,
   Loader2,
   LogOut,
+  Monitor,
+  Moon,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -15,6 +17,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Sun,
   Tag as TagIcon,
   Trash2,
   Upload,
@@ -245,6 +248,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <div className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-6">
         {tab === 'general' && (
           <div className="space-y-5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-medium text-slate-200">Appearance / Theme</div>
+                <div className="text-xs text-slate-500">Choose Light, Dark, or follow your OS system theme</div>
+              </div>
+              <div className="inline-flex items-center p-1 rounded-xl border border-slate-700 bg-slate-950">
+                {(
+                  [
+                    { id: 'light', label: 'Light', icon: Sun },
+                    { id: 'dark', label: 'Dark', icon: Moon },
+                    { id: 'system', label: 'System', icon: Monitor },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = (settings.theme || 'dark') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ theme: opt.id })}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                        active
+                          ? 'bg-indigo-600 text-white shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-medium text-slate-200">Show Top Visited Section</div>

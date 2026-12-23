@@ -9,12 +9,15 @@ import {
   List,
   Loader2,
   Menu,
+  Monitor,
+  Moon,
   Play,
   Plus,
   Rocket,
   Search,
   Sparkles,
   SquareStack,
+  Sun,
   X,
   Zap,
 } from 'lucide-react';
@@ -129,6 +132,33 @@ export default function App() {
 
   const [toast, setToast] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync theme (dark / light / system) to <html> class & localStorage
+  useEffect(() => {
+    const mode = settings.theme || (localStorage.getItem('bm_theme') as AppSettings['theme']) || 'dark';
+    localStorage.setItem('bm_theme', mode);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = mode === 'dark' || (mode === 'system' && mq.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [settings.theme]);
+
+  const cycleTheme = async () => {
+    const order: AppSettings['theme'][] = ['dark', 'light', 'system'];
+    const cur = settings.theme || 'dark';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    setSettings((s) => ({ ...s, theme: next }));
+    try {
+      await handleUpdateSettings({ theme: next });
+    } catch {
+      // ignore if offline
+    }
+    showToast(`Theme: ${next.charAt(0).toUpperCase() + next.slice(1)}`);
+  };
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -801,6 +831,21 @@ export default function App() {
             >
               <Zap className="w-3.5 h-3.5 text-amber-400" />
               Quick Capture
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleTheme}
+              title={`Theme: ${settings.theme || 'dark'} (click to switch Dark / Light / System)`}
+              className="p-2 rounded-xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+            >
+              {settings.theme === 'light' ? (
+                <Sun className="w-4 h-4 text-amber-500" />
+              ) : settings.theme === 'system' ? (
+                <Monitor className="w-4 h-4 text-indigo-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-400" />
+              )}
             </button>
 
             <button

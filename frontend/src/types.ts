@@ -159,6 +159,6 @@ export interface AppSettings {
   show_top_visited: boolean;
   show_rediscover: boolean;
   open_in_new_tab: boolean;
-  theme: 'dark' | 'light';
+  theme: 'dark' | 'light' | 'system';
   keyboard_shortcuts: KeyboardShortcuts;
 }
