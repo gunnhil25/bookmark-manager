@@ -2,8 +2,8 @@ import sqlite3
 from typing import Any
 
 
-def build_folder_paths(conn: sqlite3.Connection) -> dict[int, str]:
-    rows = conn.execute("SELECT id, name, parent_id FROM folders").fetchall()
+def build_folder_paths(conn: sqlite3.Connection, user_id: int) -> dict[int, str]:
+    rows = conn.execute("SELECT id, name, parent_id FROM folders WHERE user_id = ?", (user_id,)).fetchall()
     by_id = {int(r["id"]): dict(r) for r in rows}
     paths: dict[int, str] = {}
 
@@ -27,28 +27,30 @@ def build_folder_paths(conn: sqlite3.Connection) -> dict[int, str]:
     return paths
 
 
-def find_duplicate_groups(conn: sqlite3.Connection, hydrate_bookmarks_fn: Any) -> list[dict[str, Any]]:
+def find_duplicate_groups(conn: sqlite3.Connection, user_id: int, hydrate_bookmarks_fn: Any) -> list[dict[str, Any]]:
     dup_rows = conn.execute(
         """
         SELECT normalized_url, COUNT(*) AS cnt
         FROM bookmarks
+        WHERE user_id = ?
         GROUP BY normalized_url
         HAVING COUNT(*) > 1
         ORDER BY cnt DESC, normalized_url ASC
-        """
+        """,
+        (user_id,),
     ).fetchall()
 
     if not dup_rows:
         return []
 
-    folder_paths = build_folder_paths(conn)
+    folder_paths = build_folder_paths(conn, user_id)
     groups: list[dict[str, Any]] = []
 
     for row in dup_rows:
         norm = row["normalized_url"]
         bm_rows = conn.execute(
-            "SELECT * FROM bookmarks WHERE normalized_url = ? ORDER BY visit_count DESC, created_at ASC",
-            (norm,),
+            "SELECT * FROM bookmarks WHERE user_id = ? AND normalized_url = ? ORDER BY visit_count DESC, created_at ASC",
+            (user_id, norm),
         ).fetchall()
         bookmarks = hydrate_bookmarks_fn(conn, bm_rows)
         distinct_raw_urls = {b["url"] for b in bookmarks}
@@ -72,6 +74,7 @@ def find_duplicate_groups(conn: sqlite3.Connection, hydrate_bookmarks_fn: Any) -
 
 def resolve_duplicates(
     conn: sqlite3.Connection,
+    user_id: int,
     keep_id: int,
     delete_ids: list[int],
     merge_tags: bool = True,
@@ -83,10 +86,21 @@ def resolve_duplicates(
 
     placeholders = ",".join("?" for _ in clean_delete_ids)
 
+    # Verify all delete_ids belong to user_id
+    valid_rows = conn.execute(
+        f"SELECT id FROM bookmarks WHERE user_id = ? AND id IN ({placeholders})",
+        [user_id, *clean_delete_ids],
+    ).fetchall()
+    valid_ids = [int(r["id"]) for r in valid_rows]
+    if not valid_ids:
+        return {"kept_id": keep_id, "deleted_count": 0}
+
+    ph = ",".join("?" for _ in valid_ids)
+
     if merge_tags:
         tag_rows = conn.execute(
-            f"SELECT DISTINCT tag_id FROM bookmark_tags WHERE bookmark_id IN ({placeholders})",
-            clean_delete_ids,
+            f"SELECT DISTINCT tag_id FROM bookmark_tags WHERE bookmark_id IN ({ph})",
+            valid_ids,
         ).fetchall()
         for tr in tag_rows:
             conn.execute(
@@ -96,19 +110,18 @@ def resolve_duplicates(
 
     if merge_visits:
         visit_sum = conn.execute(
-            f"SELECT COALESCE(SUM(visit_count), 0) AS total FROM bookmarks WHERE id IN ({placeholders})",
-            clean_delete_ids,
+            f"SELECT COALESCE(SUM(visit_count), 0) AS total FROM bookmarks WHERE id IN ({ph})",
+            valid_ids,
         ).fetchone()["total"]
         if visit_sum:
             conn.execute(
-                "UPDATE bookmarks SET visit_count = visit_count + ?, updated_at = datetime('now') WHERE id = ?",
-                (int(visit_sum), keep_id),
+                "UPDATE bookmarks SET visit_count = visit_count + ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?",
+                (int(visit_sum), keep_id, user_id),
             )
 
-    # Re-point workspace references to keep_id before deleting duplicates
     ws_rows = conn.execute(
-        f"SELECT DISTINCT workspace_id FROM workspace_bookmarks WHERE bookmark_id IN ({placeholders})",
-        clean_delete_ids,
+        f"SELECT DISTINCT workspace_id FROM workspace_bookmarks WHERE bookmark_id IN ({ph})",
+        valid_ids,
     ).fetchall()
     for wr in ws_rows:
         conn.execute(
@@ -117,7 +130,7 @@ def resolve_duplicates(
         )
 
     cur = conn.execute(
-        f"DELETE FROM bookmarks WHERE id IN ({placeholders})",
-        clean_delete_ids,
+        f"DELETE FROM bookmarks WHERE user_id = ? AND id IN ({ph})",
+        [user_id, *valid_ids],
     )
     return {"kept_id": keep_id, "deleted_count": cur.rowcount}

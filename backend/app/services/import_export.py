@@ -12,29 +12,30 @@ from app.database import get_all_settings
 from app.services.metadata import ensure_url_scheme, normalize_url, save_data_uri_favicon
 
 
-def _get_or_create_folder(conn: sqlite3.Connection, name: str, parent_id: Optional[int]) -> int:
+def _get_or_create_folder(conn: sqlite3.Connection, user_id: int, name: str, parent_id: Optional[int]) -> int:
     clean_name = name.strip() or "Imported"
     if parent_id is None:
         row = conn.execute(
-            "SELECT id FROM folders WHERE name = ? AND parent_id IS NULL",
-            (clean_name,),
+            "SELECT id FROM folders WHERE user_id = ? AND name = ? AND parent_id IS NULL",
+            (user_id, clean_name),
         ).fetchone()
     else:
         row = conn.execute(
-            "SELECT id FROM folders WHERE name = ? AND parent_id = ?",
-            (clean_name, parent_id),
+            "SELECT id FROM folders WHERE user_id = ? AND name = ? AND parent_id = ?",
+            (user_id, clean_name, parent_id),
         ).fetchone()
     if row:
         return int(row["id"])
     cur = conn.execute(
-        "INSERT INTO folders (name, parent_id) VALUES (?, ?)",
-        (clean_name, parent_id),
+        "INSERT INTO folders (user_id, name, parent_id) VALUES (?, ?, ?)",
+        (user_id, clean_name, parent_id),
     )
     return int(cur.lastrowid)
 
 
 def import_netscape_html(
     conn: sqlite3.Connection,
+    user_id: int,
     html_content: str,
     skip_duplicates: bool = True,
     root_folder_name: Optional[str] = None,
@@ -44,15 +45,15 @@ def import_netscape_html(
 
     existing_urls: set[str] = set()
     if skip_duplicates:
-        for row in conn.execute("SELECT normalized_url FROM bookmarks").fetchall():
+        for row in conn.execute("SELECT normalized_url FROM bookmarks WHERE user_id = ?", (user_id,)).fetchall():
             existing_urls.add(row["normalized_url"])
 
     initial_folder_id: Optional[int] = None
     if root_folder_name:
-        initial_folder_id = _get_or_create_folder(conn, root_folder_name, None)
+        initial_folder_id = _get_or_create_folder(conn, user_id, root_folder_name, None)
 
     known_folder_ids: set[int] = {
-        int(r["id"]) for r in conn.execute("SELECT id FROM folders").fetchall()
+        int(r["id"]) for r in conn.execute("SELECT id FROM folders WHERE user_id = ?", (user_id,)).fetchall()
     }
 
     class NetscapeParser(HTMLParser):
@@ -74,7 +75,7 @@ def import_netscape_html(
             elif t == "dl":
                 if self.pending_folder is not None:
                     parent_id = self.folder_stack[-1]
-                    fid = _get_or_create_folder(conn, self.pending_folder, parent_id)
+                    fid = _get_or_create_folder(conn, user_id, self.pending_folder, parent_id)
                     if fid not in known_folder_ids:
                         known_folder_ids.add(fid)
                         stats["folders_created"] += 1
@@ -126,18 +127,18 @@ def import_netscape_html(
                         if created_at:
                             conn.execute(
                                 """
-                                INSERT INTO bookmarks (url, normalized_url, title, folder_id, favicon_path, created_at, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                INSERT INTO bookmarks (user_id, url, normalized_url, title, folder_id, favicon_path, created_at, updated_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
-                                (url, norm, title, current_folder_id, favicon_path, created_at, created_at),
+                                (user_id, url, norm, title, current_folder_id, favicon_path, created_at, created_at),
                             )
                         else:
                             conn.execute(
                                 """
-                                INSERT INTO bookmarks (url, normalized_url, title, folder_id, favicon_path)
-                                VALUES (?, ?, ?, ?, ?)
+                                INSERT INTO bookmarks (user_id, url, normalized_url, title, folder_id, favicon_path)
+                                VALUES (?, ?, ?, ?, ?, ?)
                                 """,
-                                (url, norm, title, current_folder_id, favicon_path),
+                                (user_id, url, norm, title, current_folder_id, favicon_path),
                             )
                         existing_urls.add(norm)
                         stats["imported"] += 1
@@ -152,10 +153,10 @@ def import_netscape_html(
     return stats
 
 
-def export_netscape_html(conn: sqlite3.Connection) -> str:
+def export_netscape_html(conn: sqlite3.Connection, user_id: int) -> str:
     """Export all bookmarks & folders to standard Netscape Bookmark HTML format."""
-    folders = [dict(r) for r in conn.execute("SELECT * FROM folders ORDER BY position, name").fetchall()]
-    bookmarks = [dict(r) for r in conn.execute("SELECT * FROM bookmarks ORDER BY position, id").fetchall()]
+    folders = [dict(r) for r in conn.execute("SELECT * FROM folders WHERE user_id = ? ORDER BY position, name", (user_id,)).fetchall()]
+    bookmarks = [dict(r) for r in conn.execute("SELECT * FROM bookmarks WHERE user_id = ? ORDER BY position, id", (user_id,)).fetchall()]
 
     children_by_parent: dict[Optional[int], list[dict[str, Any]]] = {}
     for f in folders:
@@ -203,14 +204,26 @@ def export_netscape_html(conn: sqlite3.Connection) -> str:
     return "\n".join(lines) + "\n"
 
 
-def export_full_json(conn: sqlite3.Connection) -> dict[str, Any]:
-    folders = [dict(r) for r in conn.execute("SELECT * FROM folders ORDER BY id").fetchall()]
-    tags = [dict(r) for r in conn.execute("SELECT * FROM tags ORDER BY id").fetchall()]
-    bookmarks = [dict(r) for r in conn.execute("SELECT * FROM bookmarks ORDER BY id").fetchall()]
-    bm_tags = [dict(r) for r in conn.execute("SELECT bookmark_id, tag_id FROM bookmark_tags").fetchall()]
-    workspaces = [dict(r) for r in conn.execute("SELECT * FROM workspaces ORDER BY position, id").fetchall()]
-    ws_bms = [dict(r) for r in conn.execute("SELECT workspace_id, bookmark_id, position FROM workspace_bookmarks ORDER BY position").fetchall()]
-    settings = get_all_settings(conn)
+def export_full_json(conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+    folders = [dict(r) for r in conn.execute("SELECT * FROM folders WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()]
+    tags = [dict(r) for r in conn.execute("SELECT * FROM tags WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()]
+    bookmarks = [dict(r) for r in conn.execute("SELECT * FROM bookmarks WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()]
+    bm_tags = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT bt.bookmark_id, bt.tag_id FROM bookmark_tags bt JOIN bookmarks b ON b.id = bt.bookmark_id WHERE b.user_id = ?",
+            (user_id,),
+        ).fetchall()
+    ]
+    workspaces = [dict(r) for r in conn.execute("SELECT * FROM workspaces WHERE user_id = ? ORDER BY position, id", (user_id,)).fetchall()]
+    ws_bms = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT wb.workspace_id, wb.bookmark_id, wb.position FROM workspace_bookmarks wb JOIN workspaces w ON w.id = wb.workspace_id WHERE w.user_id = ? ORDER BY wb.position",
+            (user_id,),
+        ).fetchall()
+    ]
+    settings = get_all_settings(conn, user_id)
 
     tag_map: dict[int, list[int]] = {}
     for row in bm_tags:
@@ -236,10 +249,9 @@ def export_full_json(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def import_full_json(conn: sqlite3.Connection, payload: dict[str, Any], skip_duplicates: bool = True) -> dict[str, int]:
+def import_full_json(conn: sqlite3.Connection, user_id: int, payload: dict[str, Any], skip_duplicates: bool = True) -> dict[str, int]:
     stats = {"imported": 0, "skipped_duplicates": 0, "folders_created": 0, "tags_created": 0, "workspaces_created": 0}
 
-    # 1. Import folders preserving hierarchy (topological order via repeated passes)
     old_to_new_folder: dict[int, int] = {}
     raw_folders = payload.get("folders", [])
     remaining = list(raw_folders)
@@ -252,7 +264,7 @@ def import_full_json(conn: sqlite3.Connection, payload: dict[str, Any], skip_dup
             pid = f.get("parent_id")
             if pid is None or pid in old_to_new_folder:
                 new_pid = old_to_new_folder.get(pid) if pid is not None else None
-                fid = _get_or_create_folder(conn, f.get("name", "Imported"), new_pid)
+                fid = _get_or_create_folder(conn, user_id, f.get("name", "Imported"), new_pid)
                 conn.execute(
                     "UPDATE folders SET icon = ?, color = ? WHERE id = ?",
                     (f.get("icon", "folder"), f.get("color", "#6366f1"), fid),
@@ -265,30 +277,28 @@ def import_full_json(conn: sqlite3.Connection, payload: dict[str, Any], skip_dup
         remaining = next_remaining
         if not progressed:
             for f in remaining:
-                fid = _get_or_create_folder(conn, f.get("name", "Imported"), None)
+                fid = _get_or_create_folder(conn, user_id, f.get("name", "Imported"), None)
                 old_to_new_folder[f["id"]] = fid
                 stats["folders_created"] += 1
             break
 
-    # 2. Import tags
     old_to_new_tag: dict[int, int] = {}
     for t in payload.get("tags", []):
         name = (t.get("name") or "").strip()
         if not name:
             continue
-        row = conn.execute("SELECT id FROM tags WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+        row = conn.execute("SELECT id FROM tags WHERE user_id = ? AND name = ? COLLATE NOCASE", (user_id, name)).fetchone()
         if row:
             tid = int(row["id"])
         else:
-            cur = conn.execute("INSERT INTO tags (name, color) VALUES (?, ?)", (name, t.get("color", "#6366f1")))
+            cur = conn.execute("INSERT INTO tags (user_id, name, color) VALUES (?, ?, ?)", (user_id, name, t.get("color", "#6366f1")))
             tid = int(cur.lastrowid)
             stats["tags_created"] += 1
         old_to_new_tag[t["id"]] = tid
 
-    # 3. Import bookmarks
     existing_urls: dict[str, int] = {
         r["normalized_url"]: int(r["id"])
-        for r in conn.execute("SELECT id, normalized_url FROM bookmarks").fetchall()
+        for r in conn.execute("SELECT id, normalized_url FROM bookmarks WHERE user_id = ?", (user_id,)).fetchall()
     }
     old_to_new_bm: dict[int, int] = {}
     for b in payload.get("bookmarks", []):
@@ -304,10 +314,11 @@ def import_full_json(conn: sqlite3.Connection, payload: dict[str, Any], skip_dup
         new_fid = old_to_new_folder.get(b.get("folder_id")) if b.get("folder_id") is not None else None
         cur = conn.execute(
             """
-            INSERT INTO bookmarks (url, normalized_url, title, description, notes, folder_id, og_image, visit_count, is_pinned)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO bookmarks (user_id, url, normalized_url, title, description, notes, folder_id, og_image, visit_count, is_pinned)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                user_id,
                 url,
                 norm,
                 b.get("title", ""),
@@ -332,14 +343,13 @@ def import_full_json(conn: sqlite3.Connection, payload: dict[str, Any], skip_dup
                     (new_bid, new_tid),
                 )
 
-    # 4. Import workspaces
     for ws in payload.get("workspaces", []):
         name = (ws.get("name") or "").strip()
         if not name:
             continue
         cur = conn.execute(
-            "INSERT INTO workspaces (name, description, icon, color) VALUES (?, ?, ?, ?)",
-            (name, ws.get("description", ""), ws.get("icon", "rocket"), ws.get("color", "#8b5cf6")),
+            "INSERT INTO workspaces (user_id, name, description, icon, color) VALUES (?, ?, ?, ?, ?)",
+            (user_id, name, ws.get("description", ""), ws.get("icon", "rocket"), ws.get("color", "#8b5cf6")),
         )
         ws_id = int(cur.lastrowid)
         stats["workspaces_created"] += 1
@@ -351,27 +361,28 @@ def import_full_json(conn: sqlite3.Connection, payload: dict[str, Any], skip_dup
                     (ws_id, new_bid, pos),
                 )
 
-    # 5. Merge settings if present
     if isinstance(payload.get("settings"), dict):
         for k, v in payload["settings"].items():
             conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                (k, json.dumps(v)),
+                "INSERT OR REPLACE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+                (user_id, k, json.dumps(v)),
             )
 
     return stats
 
 
-def export_markdown(conn: sqlite3.Connection) -> str:
-    folders = [dict(r) for r in conn.execute("SELECT * FROM folders ORDER BY position, name").fetchall()]
-    bookmarks = [dict(r) for r in conn.execute("SELECT * FROM bookmarks ORDER BY position, id").fetchall()]
+def export_markdown(conn: sqlite3.Connection, user_id: int) -> str:
+    folders = [dict(r) for r in conn.execute("SELECT * FROM folders WHERE user_id = ? ORDER BY position, name", (user_id,)).fetchall()]
+    bookmarks = [dict(r) for r in conn.execute("SELECT * FROM bookmarks WHERE user_id = ? ORDER BY position, id", (user_id,)).fetchall()]
     tag_rows = conn.execute(
         """
         SELECT bt.bookmark_id, t.name
         FROM bookmark_tags bt
         JOIN tags t ON t.id = bt.tag_id
+        WHERE t.user_id = ?
         ORDER BY t.name
-        """
+        """,
+        (user_id,),
     ).fetchall()
 
     tags_by_bm: dict[int, list[str]] = {}

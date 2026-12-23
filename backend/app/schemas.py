@@ -159,6 +159,92 @@ class DuplicateResolveRequest(BaseModel):
     merge_visits: bool = True
 
 
+class UserRegister(BaseModel):
+    username: str = Field(..., min_length=2, max_length=64)
+    password: str = Field(..., min_length=6, max_length=128)
+    display_name: str = Field(default="", max_length=100)
+
+
+class UserLogin(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    is_admin: bool
+    created_at: str
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    user: UserOut
+
+
+class PasskeyOut(BaseModel):
+    id: int
+    device_name: str
+    created_at: str
+    last_used_at: Optional[str]
+
+
+class PasskeyRegisterVerifyRequest(BaseModel):
+    challenge_id: str
+    device_name: str = Field(default="Passkey", max_length=100)
+    credential: dict[str, Any]
+
+
+class PasskeyLoginOptionsRequest(BaseModel):
+    username: Optional[str] = None
+
+
+class PasskeyLoginVerifyRequest(BaseModel):
+    challenge_id: str
+    credential: dict[str, Any]
+
+
+class SmartCollectionCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    color: str = Field(default="#6366f1", max_length=20)
+    filters: dict[str, Any] = Field(default_factory=dict)
+    tag_ids: list[int] = Field(default_factory=list)
+    sort_by: str = Field(default="created_desc", max_length=40)
+
+
+class SmartCollectionOut(BaseModel):
+    id: int
+    name: str
+    color: str
+    filters: dict[str, Any]
+    tag_ids: list[int]
+    sort_by: str
+    created_at: str
+
+
+class BulkTagRequest(BaseModel):
+    bookmark_ids: list[int]
+    tag_ids: list[int]
+
+
+class WorkspaceAddBookmarksRequest(BaseModel):
+    bookmark_ids: list[int]
+
+
+class BatchAutoTagRequest(BaseModel):
+    untagged_only: bool = True
+
+
+class BatchAutoTagApplyItem(BaseModel):
+    bookmark_id: int
+    tags: list[TagCreate]
+
+
+class BatchAutoTagApplyRequest(BaseModel):
+    items: list[BatchAutoTagApplyItem]
+
+
 class BulkMoveRequest(BaseModel):
     bookmark_ids: list[int]
     folder_id: Optional[int] = None
