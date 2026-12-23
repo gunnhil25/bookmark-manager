@@ -250,3 +250,22 @@ def test_settings_and_custom_shortcuts(client: TestClient):
     ).json()
     assert updated["top_visited_count"] == 8
     assert updated["show_rediscover"] is False
+
+
+def test_purge_library_requires_confirmation(client: TestClient):
+    client.post("/api/v1/folders", json={"name": "Temp"})
+    client.post("/api/v1/bookmarks", json={"url": "https://example.com", "title": "Ex", "fetch_metadata": False})
+
+    bad = client.post("/api/v1/bookmarks/purge", json={"confirmation": "nope"})
+    assert bad.status_code == 400
+    assert len(client.get("/api/v1/bookmarks").json()) == 1
+
+    ok = client.post(
+        "/api/v1/bookmarks/purge",
+        json={"confirmation": "DELETE", "include_folders": True},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["bookmarks"] == 1
+    assert ok.json()["folders"] == 1
+    assert client.get("/api/v1/bookmarks").json() == []
+    assert client.get("/api/v1/folders").json() == []

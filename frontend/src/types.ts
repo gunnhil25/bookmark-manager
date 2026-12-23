@@ -5,7 +5,8 @@ export type ViewMode =
   | 'bento'
   | 'moodboard'
   | 'kanban'
-  | 'dock';
+  | 'dock'
+  | 'explorer';
 
 export interface User {
   id: number;

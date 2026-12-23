@@ -16,6 +16,7 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcuts = {
   view_moodboard: '5',
   view_kanban: '6',
   view_dock: '7',
+  view_explorer: '8',
 };
 
 export const SHORTCUT_LABELS: Record<string, string> = {
@@ -34,6 +35,7 @@ export const SHORTCUT_LABELS: Record<string, string> = {
   view_moodboard: 'Switch to Moodboard View',
   view_kanban: 'Switch to Folder Columns View',
   view_dock: 'Switch to Icon Dock View',
+  view_explorer: 'Switch to File Explorer View',
 };
 
 export function eventToShortcut(e: KeyboardEvent): string {

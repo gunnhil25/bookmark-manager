@@ -4,6 +4,7 @@ import {
   Columns3,
   FolderTree,
   Grid2x2,
+  HardDrive,
   Keyboard,
   LayoutGrid,
   List,
@@ -35,6 +36,7 @@ import {
   FilterPopover,
   countActiveFilters,
 } from './components/FilterPopover';
+import { ExplorerView } from './components/ExplorerView';
 import { FolderModal } from './components/FolderModal';
 import { LinkCheckerModal } from './components/LinkCheckerModal';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
@@ -73,6 +75,7 @@ const VIEW_OPTIONS: { id: ViewMode; label: string; icon: React.ComponentType<{ c
   { id: 'grid', label: 'Grid', icon: LayoutGrid },
   { id: 'list', label: 'List', icon: List },
   { id: 'tree', label: 'Tree', icon: FolderTree },
+  { id: 'explorer', label: 'Explorer', icon: HardDrive },
   { id: 'moodboard', label: 'Moodboard', icon: Sparkles },
   { id: 'kanban', label: 'Folders', icon: Columns3 },
   { id: 'dock', label: 'Icons', icon: Grid2x2 },
@@ -112,6 +115,7 @@ export default function App() {
   const [editingBm, setEditingBm] = useState<Bookmark | null>(null);
   const [quickAddUrl, setQuickAddUrl] = useState('');
   const [quickAddTitle, setQuickAddTitle] = useState('');
+  const [quickAddFolderId, setQuickAddFolderId] = useState<number | null>(null);
 
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
@@ -372,6 +376,9 @@ export default function App() {
       } else if (matchesShortcut(e, sc.view_dock)) {
         setActivePage('dashboard');
         setViewMode('dock');
+      } else if (matchesShortcut(e, sc.view_explorer)) {
+        setActivePage('dashboard');
+        setViewMode('explorer');
       }
     };
 
@@ -482,7 +489,7 @@ export default function App() {
     return sorted;
   }, [bookmarks, showUncategorized, descendantFolderIds, selectedTagIds, searchQuery, filters, sortBy]);
 
-  const shouldPaginate = viewMode !== 'tree' && viewMode !== 'kanban';
+  const shouldPaginate = viewMode !== 'tree' && viewMode !== 'kanban' && viewMode !== 'explorer';
   const displayedBookmarks = useMemo(
     () => (shouldPaginate ? filteredBookmarks.slice(0, visibleLimit) : filteredBookmarks),
     [filteredBookmarks, shouldPaginate, visibleLimit]
@@ -534,6 +541,19 @@ export default function App() {
     });
     await loadAll();
     showToast('Bookmark moved');
+  };
+
+  const handleMoveFolder = async (folderId: number, newParentId: number | null) => {
+    try {
+      await api.updateFolder(folderId, {
+        parent_id: newParentId,
+        clear_parent: newParentId === null,
+      });
+      await loadAll();
+      showToast('Folder moved');
+    } catch (err: any) {
+      showToast(err?.message || 'Cannot move folder there');
+    }
   };
 
   const handleDeleteFolder = async (folder: Folder) => {
@@ -1121,28 +1141,69 @@ export default function App() {
               )}
 
               {/* Active Views */}
-              <BookmarkViews
-                viewMode={viewMode}
-                bookmarks={displayedBookmarks}
-                folders={folders}
-                selectionMode={selectionMode}
-                selectedIds={selectedBookmarkIds}
-                onToggleSelect={toggleBookmarkSelect}
-                onVisit={handleVisit}
-                onEdit={(bm) => {
-                  setEditingBm(bm);
-                  setBmModalOpen(true);
-                }}
-                onDelete={handleDeleteBookmark}
-                onTogglePin={handleTogglePin}
-                onRefreshFavicon={handleRefreshFavicon}
-                onTagClick={(tid) =>
-                  setSelectedTagIds((prev) =>
-                    prev.includes(tid) ? prev.filter((x) => x !== tid) : [...prev, tid]
-                  )
-                }
-                onMoveBookmark={handleMoveBookmark}
-              />
+              {viewMode === 'explorer' ? (
+                <ExplorerView
+                  bookmarks={filteredBookmarks}
+                  folders={folders}
+                  onVisit={handleVisit}
+                  onEditBookmark={(bm) => {
+                    setEditingBm(bm);
+                    setBmModalOpen(true);
+                  }}
+                  onDeleteBookmark={handleDeleteBookmark}
+                  onBulkDeleteBookmarks={async (ids) => {
+                    await api.bulkDeleteBookmarks(ids);
+                    await loadAll();
+                    showToast(`Deleted ${ids.length} bookmark(s)`);
+                  }}
+                  onBulkMoveBookmarks={async (ids, targetFid) => {
+                    await api.bulkMoveBookmarks(ids, targetFid);
+                    await loadAll();
+                    showToast(`Moved ${ids.length} bookmark(s)`);
+                  }}
+                  onNewBookmark={(fid) => {
+                    setEditingBm(null);
+                    setQuickAddUrl('');
+                    setQuickAddTitle('');
+                    setQuickAddFolderId(fid);
+                    setBmModalOpen(true);
+                  }}
+                  onNewFolder={(parentId) => {
+                    setEditingFolder(null);
+                    setDefaultParentFolderId(parentId);
+                    setFolderModalOpen(true);
+                  }}
+                  onEditFolder={(folder) => {
+                    setEditingFolder(folder);
+                    setFolderModalOpen(true);
+                  }}
+                  onDeleteFolder={handleDeleteFolder}
+                  onMoveFolder={handleMoveFolder}
+                />
+              ) : (
+                <BookmarkViews
+                  viewMode={viewMode}
+                  bookmarks={displayedBookmarks}
+                  folders={folders}
+                  selectionMode={selectionMode}
+                  selectedIds={selectedBookmarkIds}
+                  onToggleSelect={toggleBookmarkSelect}
+                  onVisit={handleVisit}
+                  onEdit={(bm) => {
+                    setEditingBm(bm);
+                    setBmModalOpen(true);
+                  }}
+                  onDelete={handleDeleteBookmark}
+                  onTogglePin={handleTogglePin}
+                  onRefreshFavicon={handleRefreshFavicon}
+                  onTagClick={(tid) =>
+                    setSelectedTagIds((prev) =>
+                      prev.includes(tid) ? prev.filter((x) => x !== tid) : [...prev, tid]
+                    )
+                  }
+                  onMoveBookmark={handleMoveBookmark}
+                />
+              )}
 
               {/* Pagination / Load More Bar for Large Libraries */}
               {shouldPaginate && filteredBookmarks.length > visibleLimit && (
@@ -1193,10 +1254,13 @@ export default function App() {
         editing={editingBm}
         initialUrl={quickAddUrl}
         initialTitle={quickAddTitle}
-        defaultFolderId={selectedFolderId}
+        defaultFolderId={quickAddFolderId ?? selectedFolderId}
         folders={folders}
         tags={tags}
-        onClose={() => setBmModalOpen(false)}
+        onClose={() => {
+          setBmModalOpen(false);
+          setQuickAddFolderId(null);
+        }}
         onSaved={() => {
           loadAll();
           showToast(editingBm ? 'Bookmark updated' : 'Bookmark saved!');

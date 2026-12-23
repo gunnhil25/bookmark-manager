@@ -254,5 +254,12 @@ class BulkDeleteRequest(BaseModel):
     bookmark_ids: list[int]
 
 
+class PurgeLibraryRequest(BaseModel):
+    confirmation: str = Field(..., min_length=1)
+    include_folders: bool = False
+    include_tags: bool = False
+    include_workspaces: bool = False
+
+
 class SettingsUpdate(BaseModel):
     settings: dict[str, Any]

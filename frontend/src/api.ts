@@ -207,6 +207,18 @@ export const api = {
     });
   },
 
+  purgeLibrary(payload: {
+    confirmation: string;
+    include_folders: boolean;
+    include_tags: boolean;
+    include_workspaces: boolean;
+  }): Promise<{ purged: boolean; bookmarks: number; folders: number; tags: number; workspaces: number }> {
+    return request('/bookmarks/purge', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   // Batch Auto-Tag
   batchAutoSuggestTags(untaggedOnly: boolean): Promise<{
     total_scanned: number;

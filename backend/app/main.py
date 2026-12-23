@@ -47,6 +47,7 @@ from app.schemas import (
     PasskeyLoginVerifyRequest,
     PasskeyOut,
     PasskeyRegisterVerifyRequest,
+    PurgeLibraryRequest,
     SettingsUpdate,
     SmartCollectionCreate,
     SmartCollectionOut,
@@ -872,6 +873,23 @@ def bulk_delete_bookmarks(req: BulkDeleteRequest, user: dict[str, Any] = Depends
     for bid in req.bookmark_ids:
         remove_bookmark_from_scan_results(uid, bid)
     return {"deleted": deleted}
+
+
+@app.post("/api/v1/bookmarks/purge")
+def purge_library(req: PurgeLibraryRequest, user: dict[str, Any] = Depends(get_current_user)):
+    if req.confirmation.strip().upper() != "DELETE":
+        raise HTTPException(status_code=400, detail="Confirmation text must be 'DELETE'")
+    uid = int(user["id"])
+    counts = {"bookmarks": 0, "folders": 0, "tags": 0, "workspaces": 0}
+    with db_session() as conn:
+        counts["bookmarks"] = conn.execute("DELETE FROM bookmarks WHERE user_id = ?", (uid,)).rowcount
+        if req.include_folders:
+            counts["folders"] = conn.execute("DELETE FROM folders WHERE user_id = ?", (uid,)).rowcount
+        if req.include_tags:
+            counts["tags"] = conn.execute("DELETE FROM tags WHERE user_id = ?", (uid,)).rowcount
+        if req.include_workspaces:
+            counts["workspaces"] = conn.execute("DELETE FROM workspaces WHERE user_id = ?", (uid,)).rowcount
+    return {"purged": True, **counts}
 
 
 # ---------------- FOLDERS ---------------- #
